@@ -116,7 +116,6 @@ class DiscMan:
 
     def manager_thread(self):
         while True:
-            print(f'{self.disc_state} | {self.job_state()}')
             match self.disc_state:
                 case DiscState.NO_DISC:
                     # check if any disc present
@@ -132,8 +131,11 @@ class DiscMan:
                         # stop if disc invalid
                         with self.disc_state_lock: self.disc_state = DiscState.INVALID_DISC
                 case DiscState.DISC_READY:
+                    # process job queue
                     if len(self.job_queue) > 0:
-                        pass
+                        job = self.job_queue.pop(0)
+                        if isinstance(job, RipTitle):
+                            self.__rip_title(job.title_id, job.preset_path, job.output_path)
                     else:
                         self.__progress_update("awaiting job", 0, 100)
                 case DiscState.INVALID_DISC:
@@ -146,7 +148,7 @@ class DiscMan:
     # region: api access ------------------------------------------------------
 
     def job_state(self):
-        return f'{self.job_state_description} - {self.job_state_percent}'
+        return f'{self.job_state_description} - {self.job_state_percent:.2f}'
 
     def enqueue_title(self, title_id: int, preset_path: str, output_path: str):
         self.job_queue.append(RipTitle(title_id, preset_path, output_path))
@@ -155,4 +157,16 @@ class DiscMan:
 
 if __name__ == '__main__':
     jack = DiscMan('/dev/sr0', './video/raw')
-    jack.manager_thread()
+    jack.enqueue_title(1, './presets/my1080.json', './video/converted/title1.mkv')
+
+    # start manager thread
+    manager_thread = Thread(target=jack.manager_thread, daemon=True)
+    manager_thread.start()
+
+    # wait for manager, force exit on ctrl+c
+    try:
+        while manager_thread.is_alive():
+            print(jack.job_state())
+            manager_thread.join(timeout=0.5)
+    except KeyboardInterrupt:
+        os._exit(130)
