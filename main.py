@@ -43,6 +43,20 @@ class DiscMan:
         # temp dirs currently in use
         self.temp_dirs: set[str] = set()
 
+        # disc management thread
+        self.manager_thread = Thread(target=self.__manager_loop, daemon=True)
+        self.manager_thread.start()
+
+    def __del__(self):
+        # delete any temp dirs left over
+        for d in list(self.temp_dirs):
+            # retry while child processes release files
+            for _ in range(10):
+                shutil.rmtree(d, ignore_errors=True)
+                if not os.path.exists(d): break
+                time.sleep(0.2)
+            self.temp_dirs.discard(d)
+
     # region: disc management functions ---------------------------------------
 
     def __progress_update(self, task_description: str, progress: float, total: float):
@@ -83,8 +97,9 @@ class DiscMan:
                 progress_handler=lambda p: self.__progress_update(p.task_description, p.percent, 100),
             )
         finally:
-            # delete temp dir
-            self.cleanup()
+            # delete this job's temp dir
+            shutil.rmtree(raw_dir, ignore_errors=True)
+            self.temp_dirs.discard(raw_dir)
 
         return output
 
@@ -127,7 +142,7 @@ class DiscMan:
 
     # region: manager thread --------------------------------------------------
 
-    def manager_thread(self):
+    def __manager_loop(self):
         while True:
             match self.disc_state:
                 case DiscState.NO_DISC:
@@ -156,15 +171,6 @@ class DiscMan:
                     if not self.__disc_present_check():
                         with self.disc_state_lock: self.disc_state = DiscState.SCANNING_DISC
 
-    def cleanup(self):
-        # delete all temp dirs, retrying while child processes release files
-        for d in list(self.temp_dirs):
-            for _ in range(10):
-                shutil.rmtree(d, ignore_errors=True)
-                if not os.path.exists(d): break
-                time.sleep(0.2)
-            self.temp_dirs.discard(d)
-
     # endregion: manager thread -----------------------------------------------
 
     # region: api access ------------------------------------------------------
@@ -180,16 +186,15 @@ class DiscMan:
 if __name__ == '__main__':
     jack = DiscMan('/dev/sr0', './video/raw')
     jack.enqueue_title_rip(1, './presets/my1080.json', './video/converted/title1.mkv')
-
-    # start manager thread
-    manager_thread = Thread(target=jack.manager_thread, daemon=True)
-    manager_thread.start()
-
-    # wait for manager, force exit on ctrl+c
+    
+    last_msg = ""
     try:
-        while manager_thread.is_alive():
-            print(jack.job_state())
-            manager_thread.join(timeout=0.5)
+        while True:
+            time.sleep(0.5)
+            new_msg = jack.job_state()
+            if new_msg != last_msg:
+                print(new_msg)
+                last_msg = new_msg
     except KeyboardInterrupt:
-        jack.cleanup()
+        jack.__del__()
         os._exit(130)
