@@ -17,6 +17,7 @@ class DiscState(Enum):
     SCANNING_DISC = 1
     DISC_READY = 2
     INVALID_DISC = 3
+    CHECKING_DISC = 4
 
 # rip title job
 class RipTitle(NamedTuple):
@@ -35,7 +36,7 @@ class DiscMan:
         self.preset_dir = preset_dir
 
         # inserted disc state
-        self.disc_state = DiscState.NO_DISC
+        self.disc_state = DiscState.CHECKING_DISC
         self.disc_state_lock = Lock()
         self.disc_titles = None
 
@@ -169,6 +170,11 @@ class DiscMan:
                 self.prev_msg = new_msg
 
             match self.disc_state:
+                case DiscState.CHECKING_DISC:
+                    # initial check for whether a disc is present
+                    present = self.__disc_present_check()
+                    with self.disc_state_lock:
+                        self.disc_state = DiscState.SCANNING_DISC if present else DiscState.NO_DISC
                 case DiscState.NO_DISC:
                     # check if any disc present
                     if self.__disc_present_check():
