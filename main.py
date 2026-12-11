@@ -9,6 +9,7 @@ from makemkv import MakeMKV, MakeMKVError
 from enum import Enum
 from typing import NamedTuple
 from threading import Thread, Lock
+import eel
 
 # disc states
 class DiscState(Enum):
@@ -24,11 +25,14 @@ class RipTitle(NamedTuple):
     output_path: str
 
 class DiscMan:
-    def __init__(self, device: str, raw_file_ws: str):
+    def __init__(self, device: str, raw_file_ws: str, preset_dir: str):
         self.raw_file_ws = raw_file_ws
         self.device = device
         self.makemkv = MakeMKV(device, progress_handler=self.__progress_update) # pyrefly: ignore[bad-argument-type]
         self.handbrake = HandBrake()
+
+        # presets
+        self.preset_dir = preset_dir
 
         # inserted disc state
         self.disc_state = DiscState.NO_DISC
@@ -43,10 +47,13 @@ class DiscMan:
         # temp dirs currently in use
         self.temp_dirs: set[str] = set()
 
+        # debug msgs
+        self.prev_msg = ""
+
         # disc management thread
         self.manager_thread = Thread(target=self.__manager_loop, daemon=True)
         self.manager_thread.start()
-
+        
     def __del__(self):
         # delete any temp dirs left over
         for d in list(self.temp_dirs):
@@ -56,6 +63,17 @@ class DiscMan:
                 if not os.path.exists(d): break
                 time.sleep(0.2)
             self.temp_dirs.discard(d)
+
+    # region: helpers ---------------------------------------------------------
+
+    def __get_preset_path(self, preset_id: int) -> str:
+        # look up preset path by its index in the sorted preset list
+        names = self.get_presets()
+        if not 0 <= preset_id < len(names):
+            raise IndexError(f'preset id {preset_id} out of range (0-{len(names) - 1})')
+        return str(Path(self.preset_dir) / f'{names[preset_id]}.json')
+
+    # endregion: helpers ------------------------------------------------------
 
     # region: blocking disc management functions ------------------------------
 
@@ -144,6 +162,11 @@ class DiscMan:
 
     def __manager_loop(self):
         while True:
+            new_msg = f'{self.get_disc_state()} | {self.get_job_state()}'
+            if self.prev_msg != new_msg:
+                print(new_msg)
+                self.prev_msg = new_msg
+
             match self.disc_state:
                 case DiscState.NO_DISC:
                     # check if any disc present
@@ -175,26 +198,41 @@ class DiscMan:
 
     # region: non-blocking api access -----------------------------------------
 
-    def job_state(self):
+    def get_presets(self) -> list[str]:
+        preset_dir = Path(self.preset_dir)
+        if not preset_dir.is_dir():
+            return []
+        return sorted(p.stem for p in preset_dir.glob('*.json'))
+
+    def get_job_state(self):
         return f'{self.job_state_description} - {self.job_state_percent:.2f}'
 
-    def enqueue_title_rip(self, title_id: int, preset_path: str, output_path: str):
-        self.job_queue.append(RipTitle(title_id, preset_path, output_path))
+    def get_disc_state(self):
+        return self.disc_state
+
+    def enqueue_title_rip(self, title_id: int, preset_id: int, output_path: str):
+        self.job_queue.append(RipTitle(title_id, self.__get_preset_path(preset_id), output_path))
 
     # endregion: non-blocking api access --------------------------------------
 
-if __name__ == '__main__':
-    jack = DiscMan('/dev/sr0', './video/raw')
-    jack.enqueue_title_rip(1, './presets/my1080.json', './video/converted/title1.mkv')
+# region: eel functions -------------------------------------------------------
 
-    last_msg = ""
-    try:
-        while True:
-            time.sleep(0.5)
-            new_msg = jack.job_state()
-            if new_msg != last_msg:
-                print(new_msg)
-                last_msg = new_msg
-    except KeyboardInterrupt:
-        jack.__del__()
-        os._exit(130)
+jack = DiscMan('/dev/sr0', './video/raw', './presets')
+
+@eel.expose
+def get_disc_state():
+    global jack
+    return jack.get_disc_state()
+
+
+# endregion: eel functions ----------------------------------------------------
+    
+# jack.enqueue_title_rip(1, 0, './video/converted/title1.mkv')
+# jack.enqueue_title_rip(0, 1, './video/converted/twilight.mkv')
+
+try:
+    eel.init('web')
+    eel.start('index.html', mode='electron')
+except KeyboardInterrupt:
+    jack.__del__()
+    os._exit(130)
