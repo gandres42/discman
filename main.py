@@ -1,0 +1,158 @@
+import json
+import os
+import tempfile
+from pathlib import Path
+from handbrake import HandBrake
+from makemkv import MakeMKV, MakeMKVError
+from enum import Enum
+from typing import NamedTuple
+from threading import Thread, Lock
+
+# disc states
+class DiscState(Enum):
+    NO_DISC = 0
+    SCANNING_DISC = 1
+    DISC_READY = 2
+    INVALID_DISC = 3
+
+# rip title job
+class RipTitle(NamedTuple):
+    title_id: int
+    preset_path: str
+    output_path: str
+
+class DiscMan:
+    def __init__(self, device: str, raw_file_ws: str):
+        self.raw_file_ws = raw_file_ws
+        self.device = device
+        self.makemkv = MakeMKV(device, progress_handler=self.__progress_update) # pyrefly: ignore[bad-argument-type]
+        self.handbrake = HandBrake()
+
+        # inserted disc state
+        self.disc_state = DiscState.NO_DISC
+        self.disc_state_lock = Lock()
+        self.disc_titles = None
+
+        # job state
+        self.job_queue = []
+        self.job_state_description: str = 'idle'
+        self.job_state_percent: float = 0.0
+
+
+    # region: disc management functions ---------------------------------------
+
+    def __progress_update(self, task_description: str, progress: float, total: float):
+        self.job_state_description = task_description
+        self.job_state_percent = progress/total
+
+    def __rip_title(self, title_id: int, preset_path: str, output_path: str) -> Path:
+        # load preset
+        with open(preset_path) as f: preset = json.load(f)['PresetList'][0]
+
+        # create output dir if needed
+        output = Path(output_path)
+        output.parent.mkdir(parents=True, exist_ok=True)
+
+        # create temp workspace if needed
+        ws = Path(self.raw_file_ws)
+        ws.mkdir(parents=True, exist_ok=True)
+
+        # raw file lives in a unique temp dir that is deleted on exit
+        with tempfile.TemporaryDirectory(dir=ws) as raw_dir:
+            # rip title
+            self.makemkv.mkv(title_id, raw_dir)
+            raw_files = list(Path(raw_dir).glob('*.mkv'))
+            if len(raw_files) != 1:
+                raise RuntimeError(f'expected 1 ripped file in {raw_dir}, found {len(raw_files)}')
+
+            # convert title
+            self.handbrake.convert_title(
+                raw_files[0],
+                output,
+                1,
+                opts={
+                    'preset_files': [preset_path],
+                    'preset': preset['PresetName'],
+                },
+                progress_handler=lambda p: self.__progress_update(p.task_description, p.percent, 100),
+            )
+
+        return output
+
+    def __disc_present_check(self):
+        try:
+            fd = os.open(self.device, os.O_RDONLY | getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_BINARY', 0))
+        except OSError:
+            return False
+        try:
+            return len(os.read(fd, 2048)) > 0
+        except OSError:
+            return False
+        finally:
+            os.close(fd)
+
+    def __title_scan(self) -> bool:
+        try:
+            # scan disc contents
+            disc_info = self.makemkv.info()
+
+            # save title info if disc is valid
+            if disc_info.get('disc', {}).get('type') in ('DVD', 'BD') and len(disc_info['titles']) > 0:
+                titles = []
+                for i, title in enumerate(disc_info['titles']):
+                    titles.append({
+                        'id': i,
+                        'file_output': title['file_output'],
+                        'size_human': title['size_human']
+                    })
+                self.disc_titles = titles
+                return True
+            else:
+                self.disc_titles = None
+                return False
+        except MakeMKVError:
+            self.disc_titles = None
+            return False
+
+    def manager_thread(self):
+        while True:
+            print(f'{self.disc_state} | {self.job_state()}')
+            match self.disc_state:
+                case DiscState.NO_DISC:
+                    # check if any disc present
+                    if self.__disc_present_check():
+                        with self.disc_state_lock:
+                            self.disc_state = DiscState.SCANNING_DISC
+                case DiscState.SCANNING_DISC:
+                    # scan disc titles
+                    if self.__title_scan():
+                        # save titles switch to processing queue
+                        with self.disc_state_lock: self.disc_state = DiscState.DISC_READY
+                    else:
+                        # stop if disc invalid
+                        with self.disc_state_lock: self.disc_state = DiscState.INVALID_DISC
+                case DiscState.DISC_READY:
+                    if len(self.job_queue) > 0:
+                        pass
+                    else:
+                        self.__progress_update("awaiting job", 0, 100)
+                case DiscState.INVALID_DISC:
+                    # wait for disc eject
+                    if not self.__disc_present_check():
+                        with self.disc_state_lock: self.disc_state = DiscState.SCANNING_DISC
+
+    # endregion: disc management functions ------------------------------------
+
+    # region: api access ------------------------------------------------------
+
+    def job_state(self):
+        return f'{self.job_state_description} - {self.job_state_percent}'
+
+    def enqueue_title(self, title_id: int, preset_path: str, output_path: str):
+        self.job_queue.append(RipTitle(title_id, preset_path, output_path))
+
+    # endregion: api access ---------------------------------------------------
+
+if __name__ == '__main__':
+    jack = DiscMan('/dev/sr0', './video/raw')
+    jack.manager_thread()

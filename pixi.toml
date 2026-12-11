@@ -1,0 +1,20 @@
+[workspace]
+authors = ["gandres42 <gandres2416@gmail.com>"]
+channels = ['conda-forge']
+name = "autorip"
+platforms = ['linux-64']
+version = "0.1.0"
+
+[tasks]
+
+[dependencies]
+python = ">=3.15.2,<3.16"
+tqdm = ">=4.70.1,<5"
+electron = ">=45.5.0,<46"
+
+[pypi-dependencies]
+pyhandbrake = ">=2.0.1, <3"
+makemkv = ">=0.3.1, <0.4"
+rich = ">=15.0.0, <16"
+tqdm-stubs = ">=0.2.1, <0.3"
+eel = ">=0.18.2, <0.19"
