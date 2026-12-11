@@ -1,6 +1,8 @@
 import json
 import os
+import shutil
 import tempfile
+import time
 from pathlib import Path
 from handbrake import HandBrake
 from makemkv import MakeMKV, MakeMKVError
@@ -38,6 +40,9 @@ class DiscMan:
         self.job_state_description: str = 'idle'
         self.job_state_percent: float = 0.0
 
+        # temp dirs currently in use
+        self.temp_dirs: set[str] = set()
+
 
     # region: disc management functions ---------------------------------------
 
@@ -57,8 +62,10 @@ class DiscMan:
         ws = Path(self.raw_file_ws)
         ws.mkdir(parents=True, exist_ok=True)
 
-        # raw file lives in a unique temp dir that is deleted on exit
-        with tempfile.TemporaryDirectory(dir=ws) as raw_dir:
+        # create unique temp dir for raw file
+        raw_dir = tempfile.mkdtemp(dir=ws)
+        self.temp_dirs.add(raw_dir)
+        try:
             # rip title
             self.makemkv.mkv(title_id, raw_dir)
             raw_files = list(Path(raw_dir).glob('*.mkv'))
@@ -76,6 +83,9 @@ class DiscMan:
                 },
                 progress_handler=lambda p: self.__progress_update(p.task_description, p.percent, 100),
             )
+        finally:
+            # delete temp dir
+            self.cleanup()
 
         return output
 
@@ -143,6 +153,15 @@ class DiscMan:
                     if not self.__disc_present_check():
                         with self.disc_state_lock: self.disc_state = DiscState.SCANNING_DISC
 
+    def cleanup(self):
+        # delete all temp dirs, retrying while child processes release files
+        for d in list(self.temp_dirs):
+            for _ in range(10):
+                shutil.rmtree(d, ignore_errors=True)
+                if not os.path.exists(d): break
+                time.sleep(0.2)
+            self.temp_dirs.discard(d)
+
     # endregion: disc management functions ------------------------------------
 
     # region: api access ------------------------------------------------------
@@ -169,4 +188,6 @@ if __name__ == '__main__':
             print(jack.job_state())
             manager_thread.join(timeout=0.5)
     except KeyboardInterrupt:
+        # delete temp dirs then kill
+        jack.cleanup()
         os._exit(130)
