@@ -57,7 +57,7 @@ class DiscMan:
                 time.sleep(0.2)
             self.temp_dirs.discard(d)
 
-    # region: disc management functions ---------------------------------------
+    # region: blocking disc management functions ------------------------------
 
     def __progress_update(self, task_description: str, progress: float, total: float):
         self.job_state_description = task_description
@@ -138,7 +138,7 @@ class DiscMan:
             self.disc_titles = None
             return False
 
-    # endregion: disc management functions ------------------------------------
+    # endregion: blocking disc management functions ---------------------------
 
     # region: manager thread --------------------------------------------------
 
@@ -173,7 +173,7 @@ class DiscMan:
 
     # endregion: manager thread -----------------------------------------------
 
-    # region: api access ------------------------------------------------------
+    # region: non-blocking api access -----------------------------------------
 
     def job_state(self):
         return f'{self.job_state_description} - {self.job_state_percent:.2f}'
@@ -181,12 +181,12 @@ class DiscMan:
     def enqueue_title_rip(self, title_id: int, preset_path: str, output_path: str):
         self.job_queue.append(RipTitle(title_id, preset_path, output_path))
 
-    # endregion: api access ---------------------------------------------------
+    # endregion: non-blocking api access --------------------------------------
 
 if __name__ == '__main__':
     jack = DiscMan('/dev/sr0', './video/raw')
     jack.enqueue_title_rip(1, './presets/my1080.json', './video/converted/title1.mkv')
-    
+
     last_msg = ""
     try:
         while True:
