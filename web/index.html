@@ -19,11 +19,21 @@
             gap: var(--spacing-3);
         }
 
-        /* standard windows 10 dialog button size */
-        #job-progress {
-            width: 300px;
+        /* fixed-height slot so swapping text for the button doesn't shift the layout */
+        #status-slot {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 23px;
         }
 
+        /* drive animation size */
+        #drive-anim {
+            width: 128px;
+            height: 128px;
+        }
+
+        /* standard windows 10 dialog button size */
         #start-btn {
             min-width: 75px;
             height: 23px;
@@ -31,9 +41,11 @@
     </style>
 </head>
 <body>
-    <p id="status">Waiting for disc to be inserted...</p>
-    <progress id="job-progress" max="1" value="0" style="visibility: hidden"></progress>
-    <button id="start-btn" disabled>Start</button>
+    <div id="status-slot">
+        <p id="status">Waiting for disc to be inserted...</p>
+        <button id="start-btn" hidden>Start</button>
+    </div>
+    <img id="drive-anim" src="frames/0102_01.png" alt="">
 
     <script>
         const POLL_MS = 500;
@@ -42,38 +54,88 @@
         const STATUS_TEXT = {
             NO_DISC: 'Waiting for disc to be inserted...',
             SCANNING_DISC: 'Disc found, reading titles...',
-            DISC_READY: 'Ready!',
             INVALID_DISC: 'Unsupported disc, please eject and insert a DVD or Blu-ray',
         };
 
         const statusEl = document.getElementById('status');
         const startBtn = document.getElementById('start-btn');
-        const progressEl = document.getElementById('job-progress');
+        const animEl = document.getElementById('drive-anim');
+
+        // frame paths for a makemkv animation, e.g. frameSet('0205', 50)
+        function frameSet(prefix, count) {
+            return Array.from({ length: count }, (_, i) => `frames/${prefix}_${String(i).padStart(2, '0')}.png`);
+        }
+
+        const INSERT_FRAMES = frameSet('0205', 50);
+        const SPIN_FRAMES = frameSet('0505', 8);
+        const INSERT_FRAME_MS = 40;
+        const SPIN_FRAME_MS = 80;
+
+        // still frames shown when not scanning
+        const OPEN_TRAY_FRAME = 'frames/0102_01.png';
+        const CLOSED_TRAY_FRAME = INSERT_FRAMES[INSERT_FRAMES.length - 1];
+        const STILL_FRAME = {
+            NO_DISC: OPEN_TRAY_FRAME,
+            DISC_READY: CLOSED_TRAY_FRAME,
+            INVALID_DISC: OPEN_TRAY_FRAME,
+        };
+
+        // preload all frames so playback doesn't flicker
+        for (const src of [...INSERT_FRAMES, ...SPIN_FRAMES]) new Image().src = src;
+
+        let animTimer = null;
+
+        // play the disc insert animation once, then loop the spinning disc
+        function startDriveAnim() {
+            if (animTimer !== null) return;
+            let frame = 0;
+            const step = () => {
+                if (frame < INSERT_FRAMES.length) {
+                    animEl.src = INSERT_FRAMES[frame];
+                    animTimer = setTimeout(step, INSERT_FRAME_MS);
+                } else {
+                    animEl.src = SPIN_FRAMES[(frame - INSERT_FRAMES.length) % SPIN_FRAMES.length];
+                    animTimer = setTimeout(step, SPIN_FRAME_MS);
+                }
+                frame++;
+            };
+            step();
+        }
+
+        // stop the drive animation and show a still frame
+        function stopDriveAnim(stillSrc) {
+            clearTimeout(animTimer);
+            animTimer = null;
+            animEl.src = stillSrc;
+        }
 
         // update status text and start button from current disc state
         async function pollDiscState() {
             try {
                 const state = await eel.get_disc_state()();
-                // show job description and progress bar while titles are scanned
+                // show job description and drive animation while titles are scanned
                 if (state === 'SCANNING_DISC') {
                     const job = await eel.get_job_state()();
                     statusEl.textContent = job.description;
-                    progressEl.value = job.percent;
-                    progressEl.style.visibility = 'visible';
+                    startDriveAnim();
                 } else {
                     statusEl.textContent = STATUS_TEXT[state] ?? state;
-                    progressEl.style.visibility = 'hidden';
+                    stopDriveAnim(STILL_FRAME[state] ?? OPEN_TRAY_FRAME);
                 }
-                startBtn.disabled = state !== 'DISC_READY';
+                // swap status text for the start button once the disc is ready
+                const ready = state === 'DISC_READY';
+                statusEl.hidden = ready;
+                startBtn.hidden = !ready;
             } catch (e) {
                 console.error('failed to get disc state', e);
-                startBtn.disabled = true;
+                statusEl.hidden = false;
+                startBtn.hidden = true;
             }
         }
 
         // move to title setup when start is clicked
         startBtn.addEventListener('click', () => {
-            if (!startBtn.disabled) window.location.href = 'setup.html';
+            window.location.href = 'setup.html';
         });
 
         pollDiscState();
