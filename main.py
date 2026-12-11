@@ -162,7 +162,8 @@ class DiscMan:
 
     def __manager_loop(self):
         while True:
-            new_msg = f'{self.get_disc_state()} | {self.get_job_state()}'
+            job = self.get_job_state()
+            new_msg = f'{self.get_disc_state()} | {job["description"]} - {job["percent"]:.2f}'
             if self.prev_msg != new_msg:
                 print(new_msg)
                 self.prev_msg = new_msg
@@ -204,8 +205,12 @@ class DiscMan:
             return []
         return sorted(p.stem for p in preset_dir.glob('*.json'))
 
-    def get_job_state(self):
-        return f'{self.job_state_description} - {self.job_state_percent:.2f}'
+    def get_job_state(self) -> dict:
+        # job description and progress as a fraction from 0 to 1
+        return {
+            'description': self.job_state_description,
+            'percent': self.job_state_percent,
+        }
 
     def get_disc_state(self):
         return self.disc_state
@@ -222,8 +227,12 @@ jack = DiscMan('/dev/sr0', './video/raw', './presets')
 @eel.expose
 def get_disc_state():
     global jack
-    return jack.get_disc_state()
+    return jack.get_disc_state().name
 
+@eel.expose
+def get_job_state():
+    global jack
+    return jack.get_job_state()
 
 # endregion: eel functions ----------------------------------------------------
     

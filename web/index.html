@@ -1,2 +1,83 @@
-<!-- centered text saying waiting for disk to be inserted, which will chage to disc found when disc inserted -->
-<!-- button immediately below the text labeled start that is greyed out until DISC_READY, which can be checked using get_disc_state -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>AutoRip</title>
+    <link rel="stylesheet" href="css/10css.css">
+    <script type="text/javascript" src="/eel.js"></script>
+    <style>
+        html, body {
+            height: 100%;
+        }
+
+        /* center status text and button in the window */
+        body {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: var(--spacing-3);
+        }
+
+        /* standard windows 10 dialog button size */
+        #job-progress {
+            width: 300px;
+        }
+
+        #start-btn {
+            min-width: 75px;
+            height: 23px;
+        }
+    </style>
+</head>
+<body>
+    <p id="status">Waiting for disc to be inserted...</p>
+    <progress id="job-progress" max="1" value="0" style="visibility: hidden"></progress>
+    <button id="start-btn" disabled>Start</button>
+
+    <script>
+        const POLL_MS = 500;
+
+        // status text shown for each disc state
+        const STATUS_TEXT = {
+            NO_DISC: 'Waiting for disc to be inserted...',
+            SCANNING_DISC: 'Disc found, reading titles...',
+            DISC_READY: 'Ready!',
+            INVALID_DISC: 'Unsupported disc, please eject and insert a DVD or Blu-ray',
+        };
+
+        const statusEl = document.getElementById('status');
+        const startBtn = document.getElementById('start-btn');
+        const progressEl = document.getElementById('job-progress');
+
+        // update status text and start button from current disc state
+        async function pollDiscState() {
+            try {
+                const state = await eel.get_disc_state()();
+                // show job description and progress bar while titles are scanned
+                if (state === 'SCANNING_DISC') {
+                    const job = await eel.get_job_state()();
+                    statusEl.textContent = job.description;
+                    progressEl.value = job.percent;
+                    progressEl.style.visibility = 'visible';
+                } else {
+                    statusEl.textContent = STATUS_TEXT[state] ?? state;
+                    progressEl.style.visibility = 'hidden';
+                }
+                startBtn.disabled = state !== 'DISC_READY';
+            } catch (e) {
+                console.error('failed to get disc state', e);
+                startBtn.disabled = true;
+            }
+        }
+
+        // move to title setup when start is clicked
+        startBtn.addEventListener('click', () => {
+            if (!startBtn.disabled) window.location.href = 'setup.html';
+        });
+
+        pollDiscState();
+        setInterval(pollDiscState, POLL_MS);
+    </script>
+</body>
+</html>
