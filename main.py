@@ -43,7 +43,6 @@ class DiscMan:
         # temp dirs currently in use
         self.temp_dirs: set[str] = set()
 
-
     # region: disc management functions ---------------------------------------
 
     def __progress_update(self, task_description: str, progress: float, total: float):
@@ -124,6 +123,10 @@ class DiscMan:
             self.disc_titles = None
             return False
 
+    # endregion: disc management functions ------------------------------------
+
+    # region: manager thread --------------------------------------------------
+
     def manager_thread(self):
         while True:
             match self.disc_state:
@@ -162,21 +165,21 @@ class DiscMan:
                 time.sleep(0.2)
             self.temp_dirs.discard(d)
 
-    # endregion: disc management functions ------------------------------------
+    # endregion: manager thread -----------------------------------------------
 
     # region: api access ------------------------------------------------------
 
     def job_state(self):
         return f'{self.job_state_description} - {self.job_state_percent:.2f}'
 
-    def enqueue_title(self, title_id: int, preset_path: str, output_path: str):
+    def enqueue_title_rip(self, title_id: int, preset_path: str, output_path: str):
         self.job_queue.append(RipTitle(title_id, preset_path, output_path))
 
     # endregion: api access ---------------------------------------------------
 
 if __name__ == '__main__':
     jack = DiscMan('/dev/sr0', './video/raw')
-    jack.enqueue_title(1, './presets/my1080.json', './video/converted/title1.mkv')
+    jack.enqueue_title_rip(1, './presets/my1080.json', './video/converted/title1.mkv')
 
     # start manager thread
     manager_thread = Thread(target=jack.manager_thread, daemon=True)
@@ -188,6 +191,5 @@ if __name__ == '__main__':
             print(jack.job_state())
             manager_thread.join(timeout=0.5)
     except KeyboardInterrupt:
-        # delete temp dirs then kill
         jack.cleanup()
         os._exit(130)
