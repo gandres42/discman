@@ -33,6 +33,9 @@ class JobCancelled(Exception):
     pass
 
 class DiscMan:
+    # seconds between disc eject checks while a job runs
+    EJECT_CHECK_INTERVAL = 1.0
+
     def __init__(self, device: str, raw_file_ws: str, preset_dir: str):
         self.raw_file_ws = raw_file_ws
         self.device = device
@@ -72,6 +75,9 @@ class DiscMan:
         self.cancel_event = Event()
         self.hb_cancel: Canceller | None = None
 
+        # time of the last disc eject check during a running job
+        self.last_eject_check = 0.0
+
         # disc management thread
         self.manager_thread = Thread(target=self.__manager_loop, daemon=True)
         self.manager_thread.start()
@@ -106,6 +112,15 @@ class DiscMan:
         self.job_step = step
         self.__progress_update('starting', 0, 1)
 
+    def __handle_eject(self) -> bool:
+        # cancel all jobs and reset disc state if the disc was removed
+        if self.__disc_present_check(): return False
+        self.cancel_jobs()
+        with self.disc_state_lock:
+            self.disc_state = DiscState.NO_DISC
+            self.disc_titles = None
+        return True
+
     def __next_job(self) -> RipTitle | None:
         # pop the next queued job and mark it active
         with self.job_lock:
@@ -138,6 +153,12 @@ class DiscMan:
     def __progress_update(self, task_description: str, progress: float, total: float):
         self.job_state_description = task_description
         self.job_state_percent = progress/total if total else 0.0
+
+        # check for disc eject at most once per interval while a job runs
+        now = time.monotonic()
+        if self.job_active and not self.cancel_event.is_set() and now - self.last_eject_check >= self.EJECT_CHECK_INTERVAL:
+            self.last_eject_check = now
+            self.__handle_eject()
 
     def __rip_title(self, title_id: int, preset_path: str, output_path: str) -> Path:
         # load preset
@@ -261,10 +282,15 @@ class DiscMan:
                         # stop if disc invalid
                         with self.disc_state_lock: self.disc_state = DiscState.INVALID_DISC
                 case DiscState.DISC_READY:
+                    # cancel everything if the disc was ejected
+                    if self.__handle_eject(): continue
+
                     # process job queue
                     job = self.__next_job()
                     if job is None:
+                        # wait before checking the queue and disc again
                         self.__progress_update("awaiting job", 0, 100)
+                        time.sleep(0.5)
                         continue
                     failed = False
                     try:

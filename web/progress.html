@@ -100,10 +100,17 @@
         // update both bars from queue and job state, redirect when finished
         async function poll() {
             try {
-                const [queue, job] = await Promise.all([
+                const [discState, queue, job] = await Promise.all([
+                    eel.get_disc_state()(),
                     eel.get_queue_state()(),
                     eel.get_job_state()(),
                 ]);
+
+                // disc was ejected, jobs are cancelled by the backend
+                if (discState !== 'DISC_READY') {
+                    window.location.href = 'index.html';
+                    return;
+                }
 
                 // return to setup once the cancelled job has stopped
                 if (cancelling) {
