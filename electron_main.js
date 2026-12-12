@@ -1,5 +1,5 @@
 // Minimal Electron shell for Eel: `electron . <url>` passes the start URL as the last arg.
-const { app, BrowserWindow, dialog, ipcMain } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu } = require('electron');
 const path = require('path');
 
 const url = process.argv[process.argv.length - 1];
@@ -24,6 +24,9 @@ ipcMain.handle('select-folder', async (event) => {
   });
   return result.canceled ? null : result.filePaths[0];
 });
+
+// remove the default file/edit/view menu bar
+Menu.setApplicationMenu(null);
 
 app.whenReady().then(createWindow);
 app.on('window-all-closed', () => app.quit());

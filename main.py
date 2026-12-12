@@ -279,8 +279,10 @@ class DiscMan:
                         # save titles switch to processing queue
                         with self.disc_state_lock: self.disc_state = DiscState.DISC_READY
                     else:
-                        # stop if disc invalid
-                        with self.disc_state_lock: self.disc_state = DiscState.INVALID_DISC
+                        # disc ejected mid-scan, or disc invalid
+                        present = self.__disc_present_check()
+                        with self.disc_state_lock:
+                            self.disc_state = DiscState.INVALID_DISC if present else DiscState.NO_DISC
                 case DiscState.DISC_READY:
                     # cancel everything if the disc was ejected
                     if self.__handle_eject(): continue
@@ -305,7 +307,7 @@ class DiscMan:
                 case DiscState.INVALID_DISC:
                     # wait for disc eject
                     if not self.__disc_present_check():
-                        with self.disc_state_lock: self.disc_state = DiscState.SCANNING_DISC
+                        with self.disc_state_lock: self.disc_state = DiscState.NO_DISC
 
     # endregion: manager thread -----------------------------------------------
 
