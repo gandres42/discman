@@ -1,5 +1,6 @@
 // Minimal Electron shell for Eel: `electron . <url>` passes the start URL as the last arg.
-const { app, BrowserWindow } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain } = require('electron');
+const path = require('path');
 
 const url = process.argv[process.argv.length - 1];
 
@@ -7,10 +8,22 @@ function createWindow() {
   const win = new BrowserWindow({
     width: 1000,
     height: 700,
-    webPreferences: { contextIsolation: true },
+    webPreferences: {
+      contextIsolation: true,
+      preload: path.join(__dirname, 'electron_preload.js'),
+    },
   });
   win.loadURL(url);
 }
+
+// native folder picker, returns the chosen path or null if cancelled
+ipcMain.handle('select-folder', async (event) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  const result = await dialog.showOpenDialog(win, {
+    properties: ['openDirectory', 'createDirectory'],
+  });
+  return result.canceled ? null : result.filePaths[0];
+});
 
 app.whenReady().then(createWindow);
 app.on('window-all-closed', () => app.quit());

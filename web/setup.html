@@ -1,5 +1,326 @@
-<!-- once titles are scanned, this page allows determining what titles are ripped and their destimation -->
-<!-- first create a filepath selection dialog to select the base folder the finished files should go into -->
-<!-- then show a table with 3 columns, where each row is a title from the disc.  Have a checkbox row that selects if title is ripped, a row displaying title name, and a row with editable filename output.  Default to the original filename, but they should be input fields that the user can use to set file output title -->
-<!-- below that a dropdown that allows selecting a compression preset from ./presets -->
-<!-- finally, a start button that starts the ripping/compression process and redirects to progress.html, which will monitor and display progress -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>AutoRip</title>
+    <link rel="stylesheet" href="css/10css.css">
+    <script type="text/javascript" src="/eel.js"></script>
+    <style>
+        html, body {
+            height: 100%;
+        }
+
+        /* stack sections vertically, titles section takes the remaining height */
+        body {
+            display: flex;
+            flex-direction: column;
+            gap: var(--spacing-3);
+            padding: var(--spacing-4);
+        }
+
+        fieldset {
+            min-width: 0;
+        }
+
+        #browse-btn {
+            min-width: 75px;
+            height: 23px;
+            flex-shrink: 0;
+        }
+
+        /* titles section grows and scrolls its table */
+        #titles-box {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+        }
+
+        #table-wrap {
+            flex: 1;
+            min-height: 120px;
+            overflow-y: auto;
+            border: 1px solid var(--color-table-frame);
+            background: var(--color-table-background);
+        }
+
+        #titles-table {
+            width: 100%;
+            border: none;
+        }
+
+        /* keep column headers visible while scrolling */
+        #titles-table thead th {
+            position: sticky;
+            top: 0;
+            text-align: left;
+            border-bottom: 1px solid var(--color-th-frame);
+        }
+
+        #titles-table td {
+            padding: 3px 4px;
+            vertical-align: middle;
+        }
+
+        .col-check {
+            width: 28px;
+            text-align: center !important;
+        }
+
+        .col-title {
+            width: 40%;
+            white-space: nowrap;
+        }
+
+        .title-details {
+            color: var(--color-disabled-control-foreground);
+            margin-left: var(--spacing-2);
+        }
+
+        .empty-row td {
+            padding: var(--spacing-4);
+            text-align: center;
+            color: var(--color-disabled-control-foreground);
+        }
+
+        /* invalid filename inputs */
+        input.is-invalid {
+            outline-color: #e81123 !important;
+        }
+
+        #preset-select {
+            min-width: 200px;
+            height: 23px;
+        }
+
+        /* hint text on the left, start button on the right */
+        #footer {
+            display: flex;
+            align-items: center;
+            justify-content: flex-end;
+            gap: var(--spacing-3);
+        }
+
+        #hint {
+            color: var(--color-disabled-control-foreground);
+        }
+
+        /* standard windows 10 dialog button size */
+        #start-btn {
+            min-width: 75px;
+            height: 23px;
+        }
+    </style>
+</head>
+<body>
+    <fieldset>
+        <legend>Output folder</legend>
+        <div class="input-group is-horizontal">
+            <input id="output-dir" type="text" placeholder="Select a folder for finished files..." spellcheck="false">
+            <button id="browse-btn">Browse...</button>
+        </div>
+    </fieldset>
+
+    <fieldset id="titles-box">
+        <legend>Titles</legend>
+        <div id="table-wrap">
+            <table id="titles-table">
+                <thead>
+                    <tr>
+                        <th class="col-check"><input type="checkbox" id="select-all" title="Select all"></th>
+                        <th class="col-title">Title</th>
+                        <th>Output filename</th>
+                    </tr>
+                </thead>
+                <tbody id="titles-body">
+                    <tr class="empty-row"><td colspan="3">Loading titles...</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </fieldset>
+
+    <fieldset>
+        <legend>Compression preset</legend>
+        <select id="preset-select"></select>
+    </fieldset>
+
+    <div id="footer">
+        <span id="hint"></span>
+        <button id="start-btn" disabled>Start</button>
+    </div>
+
+    <script>
+        const outputDirEl = document.getElementById('output-dir');
+        const browseBtn = document.getElementById('browse-btn');
+        const selectAllEl = document.getElementById('select-all');
+        const titlesBody = document.getElementById('titles-body');
+        const presetSelect = document.getElementById('preset-select');
+        const hintEl = document.getElementById('hint');
+        const startBtn = document.getElementById('start-btn');
+
+        // one entry per disc title: { id, checkbox, filenameInput }
+        let rows = [];
+
+        // show a single message row in the titles table
+        function showTableMessage(text) {
+            titlesBody.innerHTML = '';
+            const tr = document.createElement('tr');
+            tr.className = 'empty-row';
+            const td = document.createElement('td');
+            td.colSpan = 3;
+            td.textContent = text;
+            tr.appendChild(td);
+            titlesBody.appendChild(tr);
+        }
+
+        // build a table row for a disc title
+        function buildTitleRow(title) {
+            const tr = document.createElement('tr');
+
+            const checkTd = document.createElement('td');
+            checkTd.className = 'col-check';
+            const checkbox = document.createElement('input');
+            checkbox.type = 'checkbox';
+            checkTd.appendChild(checkbox);
+
+            const nameTd = document.createElement('td');
+            nameTd.className = 'col-title';
+            nameTd.textContent = `Title ${title.id}`;
+            const details = document.createElement('span');
+            details.className = 'title-details';
+            details.textContent = [title.length, title.size_human].filter(Boolean).join(' · ');
+            nameTd.appendChild(details);
+
+            const fileTd = document.createElement('td');
+            const filenameInput = document.createElement('input');
+            filenameInput.type = 'text';
+            filenameInput.value = title.file_output;
+            filenameInput.spellcheck = false;
+            filenameInput.disabled = true;
+            fileTd.appendChild(filenameInput);
+
+            // filename is only editable while the title is selected
+            checkbox.addEventListener('change', () => {
+                filenameInput.disabled = !checkbox.checked;
+                validate();
+            });
+            filenameInput.addEventListener('input', validate);
+
+            tr.append(checkTd, nameTd, fileTd);
+            return { tr, row: { id: title.id, checkbox, filenameInput } };
+        }
+
+        // check inputs, flag bad filenames and enable start when everything is valid
+        function validate() {
+            const selected = rows.filter(r => r.checkbox.checked);
+
+            // keep select-all in step with the row checkboxes
+            selectAllEl.checked = rows.length > 0 && selected.length === rows.length;
+            selectAllEl.indeterminate = selected.length > 0 && selected.length < rows.length;
+
+            // flag empty and duplicate filenames among selected titles
+            const counts = new Map();
+            for (const r of selected) {
+                const name = r.filenameInput.value.trim().toLowerCase();
+                counts.set(name, (counts.get(name) ?? 0) + 1);
+            }
+            let badName = null;
+            for (const r of rows) {
+                const name = r.filenameInput.value.trim().toLowerCase();
+                let problem = null;
+                if (r.checkbox.checked) {
+                    if (name === '') problem = 'Filenames cannot be empty';
+                    else if (counts.get(name) > 1) problem = 'Filenames must be unique';
+                }
+                r.filenameInput.classList.toggle('is-invalid', problem !== null);
+                badName ??= problem;
+            }
+
+            // first problem found is shown as the hint
+            let hint = '';
+            if (outputDirEl.value.trim() === '') hint = 'Select an output folder';
+            else if (selected.length === 0) hint = 'Select at least one title';
+            else if (badName) hint = badName;
+            else if (presetSelect.options.length === 0) hint = 'No compression presets found';
+
+            hintEl.textContent = hint;
+            startBtn.disabled = hint !== '';
+        }
+
+        // join output folder and filename into one path
+        function joinPath(dir, name) {
+            return `${dir.replace(/[\\/]+$/, '')}/${name}`;
+        }
+
+        // open the native folder picker
+        browseBtn.addEventListener('click', async () => {
+            const dir = await window.autorip.selectFolder();
+            if (dir) {
+                outputDirEl.value = dir;
+                validate();
+            }
+        });
+        outputDirEl.addEventListener('input', validate);
+
+        // select or clear every title
+        selectAllEl.addEventListener('change', () => {
+            for (const r of rows) {
+                r.checkbox.checked = selectAllEl.checked;
+                r.filenameInput.disabled = !selectAllEl.checked;
+            }
+            validate();
+        });
+
+        // queue selected titles and move to the progress screen
+        startBtn.addEventListener('click', async () => {
+            validate();
+            if (startBtn.disabled) return;
+            startBtn.disabled = true;
+
+            const dir = outputDirEl.value.trim();
+            const presetId = Number(presetSelect.value);
+            try {
+                for (const r of rows.filter(r => r.checkbox.checked)) {
+                    await eel.enqueue_title_rip(r.id, presetId, joinPath(dir, r.filenameInput.value.trim()))();
+                }
+                window.location.href = 'progress.html';
+            } catch (e) {
+                console.error('failed to queue titles', e);
+                hintEl.textContent = 'Failed to queue titles';
+                startBtn.disabled = false;
+            }
+        });
+
+        // load disc titles and presets from the backend
+        async function init() {
+            // folder picker only exists inside the electron shell
+            browseBtn.disabled = !window.autorip;
+
+            const [titles, presets] = await Promise.all([
+                eel.get_disc_titles()(),
+                eel.get_presets()(),
+            ]);
+
+            presetSelect.innerHTML = '';
+            presets.forEach((name, i) => presetSelect.add(new Option(name, i)));
+
+            if (!titles || titles.length === 0) {
+                showTableMessage('No titles found on disc');
+                selectAllEl.disabled = true;
+            } else {
+                titlesBody.innerHTML = '';
+                rows = titles.map(title => {
+                    const { tr, row } = buildTitleRow(title);
+                    titlesBody.appendChild(tr);
+                    return row;
+                });
+            }
+            validate();
+        }
+
+        init().catch(e => {
+            console.error('failed to load setup data', e);
+            showTableMessage('Failed to load disc titles');
+        });
+    </script>
+</body>
+</html>

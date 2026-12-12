@@ -1,5 +1,162 @@
-<!-- show two vertically stacked, centered progress bars -->
-<!-- first, overall step progress.  There will be two steps for each title. e.g. rip then compress, so there will be 2*selected titles steps -->
-<!-- second, progress for the current step, the percent progress of either ripping to a temp file or compressing to a final file -->
-<!-- then a cancel button, which stops the current step and cancels queue of future actions -->
-<!-- once all steps are complete, redirect to done.html -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>AutoRip</title>
+    <link rel="stylesheet" href="css/10css.css">
+    <script type="text/javascript" src="/eel.js"></script>
+    <style>
+        html, body {
+            height: 100%;
+        }
+
+        /* center the progress panel in the window */
+        body {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        #panel {
+            width: 460px;
+            display: flex;
+            flex-direction: column;
+            gap: var(--spacing-6);
+        }
+
+        .bar-group {
+            display: flex;
+            flex-direction: column;
+            gap: var(--spacing-1);
+        }
+
+        /* label on the left, percentage on the right */
+        .bar-label {
+            display: flex;
+            justify-content: space-between;
+            gap: var(--spacing-3);
+        }
+
+        .bar-sub {
+            color: var(--color-disabled-control-foreground);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            min-height: 20px;
+        }
+
+        /* standard windows 10 dialog button size */
+        #cancel-btn {
+            align-self: flex-end;
+            min-width: 75px;
+            height: 23px;
+        }
+    </style>
+</head>
+<body>
+    <div id="panel">
+        <div class="bar-group">
+            <div class="bar-label">
+                <span id="overall-label">Starting...</span>
+                <span id="overall-pct">0%</span>
+            </div>
+            <progress id="overall-bar" max="1" value="0"></progress>
+            <div class="bar-sub" id="current-name"></div>
+        </div>
+
+        <div class="bar-group">
+            <div class="bar-label">
+                <span id="step-label"></span>
+                <span id="step-pct">0%</span>
+            </div>
+            <progress id="step-bar" max="1" value="0"></progress>
+            <div class="bar-sub" id="step-desc"></div>
+        </div>
+
+        <button id="cancel-btn">Cancel</button>
+    </div>
+
+    <script>
+        const POLL_MS = 500;
+        const STEP_NAMES = ['Ripping', 'Compressing'];
+
+        const overallLabel = document.getElementById('overall-label');
+        const overallPct = document.getElementById('overall-pct');
+        const overallBar = document.getElementById('overall-bar');
+        const currentName = document.getElementById('current-name');
+        const stepLabel = document.getElementById('step-label');
+        const stepPct = document.getElementById('step-pct');
+        const stepBar = document.getElementById('step-bar');
+        const stepDesc = document.getElementById('step-desc');
+        const cancelBtn = document.getElementById('cancel-btn');
+
+        let cancelling = false;
+
+        // format a 0-1 fraction as a whole percentage
+        function pct(fraction) {
+            return `${Math.floor(fraction * 100)}%`;
+        }
+
+        // update both bars from queue and job state, redirect when finished
+        async function poll() {
+            try {
+                const [queue, job] = await Promise.all([
+                    eel.get_queue_state()(),
+                    eel.get_job_state()(),
+                ]);
+
+                // return to setup once the cancelled job has stopped
+                if (cancelling) {
+                    if (!queue.active) window.location.href = 'setup.html';
+                    return;
+                }
+
+                // nothing queued, go back to title selection
+                if (queue.total === 0) {
+                    window.location.href = 'setup.html';
+                    return;
+                }
+
+                // every queued title finished
+                if (queue.done >= queue.total && !queue.active) {
+                    window.location.href = 'done.html';
+                    return;
+                }
+
+                // overall queue progress
+                const titleNum = Math.min(queue.done + 1, queue.total);
+                overallLabel.textContent = `Title ${titleNum} of ${queue.total}`;
+                overallPct.textContent = pct(queue.overall);
+                overallBar.value = queue.overall;
+                currentName.textContent = queue.current ?? '';
+
+                // current step progress
+                const stepFraction = queue.active ? job.percent : 0;
+                stepLabel.textContent = `Step ${queue.step + 1} of 2: ${STEP_NAMES[queue.step]}`;
+                stepPct.textContent = pct(stepFraction);
+                stepBar.value = stepFraction;
+                stepDesc.textContent = queue.active ? job.description : '';
+            } catch (e) {
+                console.error('failed to get progress', e);
+            }
+        }
+
+        // stop the current step and drop queued titles
+        cancelBtn.addEventListener('click', async () => {
+            if (!confirm('Cancel ripping? The current title will be stopped and remaining titles skipped.')) return;
+            cancelling = true;
+            cancelBtn.disabled = true;
+            cancelBtn.textContent = 'Cancelling...';
+            stepDesc.textContent = 'Stopping current step...';
+            try {
+                await eel.cancel_jobs()();
+            } catch (e) {
+                console.error('failed to cancel', e);
+            }
+        });
+
+        poll();
+        setInterval(poll, POLL_MS);
+    </script>
+</body>
+</html>

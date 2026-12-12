@@ -1,2 +1,79 @@
-<!-- centered text saying job complete -->
-<!-- button to start over, redirects to index.html -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>AutoRip</title>
+    <link rel="stylesheet" href="css/10css.css">
+    <script type="text/javascript" src="/eel.js"></script>
+    <style>
+        html, body {
+            height: 100%;
+        }
+
+        /* center message and buttons in the window */
+        body {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: var(--spacing-3);
+        }
+
+        #summary {
+            color: var(--color-disabled-control-foreground);
+            min-height: 20px;
+        }
+
+        #buttons {
+            display: flex;
+            gap: var(--spacing-3);
+            margin-top: var(--spacing-2);
+        }
+
+        /* standard windows 10 dialog button size */
+        #buttons button {
+            min-width: 75px;
+            height: 23px;
+        }
+    </style>
+</head>
+<body>
+    <h3>Job complete</h3>
+    <p id="summary"></p>
+    <div id="buttons">
+        <button id="start-over-btn">Start over</button>
+        <button id="exit-btn">Exit</button>
+    </div>
+
+    <script>
+        const summaryEl = document.getElementById('summary');
+
+        // show how many titles finished, and any failures
+        async function showSummary() {
+            try {
+                const queue = await eel.get_queue_state()();
+                if (queue.total === 0) return;
+                const succeeded = queue.done - queue.failed;
+                const noun = queue.total === 1 ? 'title' : 'titles';
+                summaryEl.textContent = queue.failed > 0
+                    ? `${succeeded} of ${queue.total} ${noun} completed, ${queue.failed} failed`
+                    : `${succeeded} ${succeeded === 1 ? 'title' : 'titles'} completed`;
+            } catch (e) {
+                console.error('failed to get queue state', e);
+            }
+        }
+
+        // pick more titles from the same disc
+        document.getElementById('start-over-btn').addEventListener('click', () => {
+            window.location.href = 'setup.html';
+        });
+
+        // closing the window shuts down the app
+        document.getElementById('exit-btn').addEventListener('click', () => {
+            window.close();
+        });
+
+        showSummary();
+    </script>
+</body>
+</html>
