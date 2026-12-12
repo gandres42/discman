@@ -4,12 +4,9 @@
     <meta charset="UTF-8">
     <title>AutoRip</title>
     <link rel="stylesheet" href="css/10css.css">
+    <link rel="stylesheet" href="css/app.css">
     <script type="text/javascript" src="/eel.js"></script>
     <style>
-        html, body {
-            height: 100%;
-        }
-
         /* center the progress panel in the window */
         body {
             display: flex;
@@ -45,11 +42,8 @@
             min-height: 20px;
         }
 
-        /* standard windows 10 dialog button size */
         #cancel-btn {
             align-self: flex-end;
-            min-width: 75px;
-            height: 23px;
         }
     </style>
 </head>
@@ -92,9 +86,9 @@
 
         let cancelling = false;
 
-        // format a 0-1 fraction as a whole percentage
+        // format a 0-1 fraction as a percentage with two decimals
         function pct(fraction) {
-            return `${Math.floor(fraction * 100)}%`;
+            return `${(fraction * 100).toFixed(2)}%`;
         }
 
         // update both bars from queue and job state, redirect when finished
@@ -106,7 +100,7 @@
                     eel.get_job_state()(),
                 ]);
 
-                // disc was ejected, jobs are cancelled by the backend
+                // disc ejected, return to start page
                 if (discState !== 'DISC_READY') {
                     window.location.href = 'index.html';
                     return;
@@ -125,14 +119,13 @@
                 }
 
                 // every queued title finished
-                if (queue.done >= queue.total && !queue.active) {
+                if (queue.done === queue.total) {
                     window.location.href = 'done.html';
                     return;
                 }
 
                 // overall queue progress
-                const titleNum = Math.min(queue.done + 1, queue.total);
-                overallLabel.textContent = `Title ${titleNum} of ${queue.total}`;
+                overallLabel.textContent = `Title ${queue.done + 1} of ${queue.total}`;
                 overallPct.textContent = pct(queue.overall);
                 overallBar.value = queue.overall;
                 currentName.textContent = queue.current ?? '';

@@ -4,22 +4,10 @@
     <meta charset="UTF-8">
     <title>AutoRip</title>
     <link rel="stylesheet" href="css/10css.css">
+    <link rel="stylesheet" href="css/app.css">
     <script type="text/javascript" src="/eel.js"></script>
     <style>
-        html, body {
-            height: 100%;
-        }
-
-        /* center status text and button in the window */
-        body {
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            gap: var(--spacing-3);
-        }
-
-        /* fixed-height slot so swapping text for the button doesn't shift the layout */
+        /* fixed-height slot for status text and start button */
         #status-slot {
             display: flex;
             align-items: center;
@@ -32,15 +20,9 @@
             width: 128px;
             height: 128px;
         }
-
-        /* standard windows 10 dialog button size */
-        #start-btn {
-            min-width: 75px;
-            height: 23px;
-        }
     </style>
 </head>
-<body>
+<body class="centered">
     <div id="status-slot">
         <p id="status">Checking for disc...</p>
         <button id="start-btn" hidden>Start</button>
@@ -54,7 +36,6 @@
         const STATUS_TEXT = {
             CHECKING_DISC: 'Checking for disc...',
             NO_DISC: 'Waiting for disc to be inserted...',
-            SCANNING_DISC: 'Disc found, reading titles...',
             INVALID_DISC: 'Unsupported disc, please eject and insert a DVD or Blu-ray',
         };
 
@@ -75,13 +56,8 @@
         // still frames shown when not scanning
         const OPEN_TRAY_FRAME = 'frames/0102_01.png';
         const CLOSED_TRAY_FRAME = INSERT_FRAMES[INSERT_FRAMES.length - 1];
-        const STILL_FRAME = {
-            NO_DISC: OPEN_TRAY_FRAME,
-            DISC_READY: CLOSED_TRAY_FRAME,
-            INVALID_DISC: OPEN_TRAY_FRAME,
-        };
 
-        // preload all frames so playback doesn't flicker
+        // preload animation frames
         for (const src of [...INSERT_FRAMES, ...SPIN_FRAMES]) new Image().src = src;
 
         let animTimer = null;
@@ -114,6 +90,7 @@
         async function pollDiscState() {
             try {
                 const state = await eel.get_disc_state()();
+                const ready = state === 'DISC_READY';
                 // show job description and drive animation while titles are scanned
                 if (state === 'SCANNING_DISC') {
                     const job = await eel.get_job_state()();
@@ -121,10 +98,9 @@
                     startDriveAnim();
                 } else {
                     statusEl.textContent = STATUS_TEXT[state] ?? state;
-                    stopDriveAnim(STILL_FRAME[state] ?? OPEN_TRAY_FRAME);
+                    stopDriveAnim(ready ? CLOSED_TRAY_FRAME : OPEN_TRAY_FRAME);
                 }
                 // swap status text for the start button once the disc is ready
-                const ready = state === 'DISC_READY';
                 statusEl.hidden = ready;
                 startBtn.hidden = !ready;
             } catch (e) {

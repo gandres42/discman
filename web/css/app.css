@@ -1,0 +1,19 @@
+/* full window height */
+html, body {
+    height: 100%;
+}
+
+/* center page content in the window */
+body.centered {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--spacing-3);
+}
+
+/* standard windows 10 dialog button size */
+button {
+    min-width: 75px;
+    height: 23px;
+}

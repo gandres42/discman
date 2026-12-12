@@ -5,14 +5,15 @@ import shutil
 import tempfile
 import time
 import traceback
+from enum import Enum
 from pathlib import Path
+from threading import Thread, Lock, Event
+from typing import NamedTuple
+
+import eel
 from handbrake import HandBrake
 from handbrake.canceller import Canceller
 from makemkv import MakeMKV, MakeMKVError
-from enum import Enum
-from typing import NamedTuple
-from threading import Thread, Lock, Event
-import eel
 
 # disc states
 class DiscState(Enum):
@@ -35,6 +36,8 @@ class JobCancelled(Exception):
 class DiscMan:
     # seconds between disc eject checks while a job runs
     EJECT_CHECK_INTERVAL = 1.0
+    # seconds between disc and queue checks while waiting
+    POLL_INTERVAL = 0.5
 
     def __init__(self, device: str, raw_file_ws: str, preset_dir: str):
         self.raw_file_ws = raw_file_ws
@@ -47,16 +50,15 @@ class DiscMan:
 
         # inserted disc state
         self.disc_state = DiscState.CHECKING_DISC
-        self.disc_state_lock = Lock()
         self.disc_titles = None
 
-        # job state
-        self.job_queue = []
+        # current step progress
         self.job_state_description: str = 'idle'
         self.job_state_percent: float = 0.0
 
-        # batch progress, guarded by job_lock
+        # job queue and batch progress, guarded by job_lock
         self.job_lock = Lock()
+        self.job_queue: list[RipTitle] = []
         self.jobs_total = 0
         self.jobs_done = 0
         self.jobs_failed = 0
@@ -66,9 +68,6 @@ class DiscMan:
 
         # temp dirs currently in use
         self.temp_dirs: set[str] = set()
-
-        # debug msgs
-        self.prev_msg = ""
 
         # shutdown and cancel signals, and canceller for the running handbrake job
         self.stop_event = Event()
@@ -81,9 +80,6 @@ class DiscMan:
         # disc management thread
         self.manager_thread = Thread(target=self.__manager_loop, daemon=True)
         self.manager_thread.start()
-        
-    def __del__(self):
-        self.__cleanup_temp_dirs()
 
     # region: helpers ---------------------------------------------------------
 
@@ -116,9 +112,8 @@ class DiscMan:
         # cancel all jobs and reset disc state if the disc was removed
         if self.__disc_present_check(): return False
         self.cancel_jobs()
-        with self.disc_state_lock:
-            self.disc_state = DiscState.NO_DISC
-            self.disc_titles = None
+        self.disc_state = DiscState.NO_DISC
+        self.disc_titles = None
         return True
 
     def __next_job(self) -> RipTitle | None:
@@ -136,6 +131,7 @@ class DiscMan:
             self.jobs_done += 1
             if failed: self.jobs_failed += 1
             self.job_active = False
+            self.job_step = 0
             self.current_job = None
             self.cancel_event.clear()
 
@@ -160,20 +156,15 @@ class DiscMan:
             self.last_eject_check = now
             self.__handle_eject()
 
-    def __rip_title(self, title_id: int, preset_path: str, output_path: str) -> Path:
-        # load preset
-        with open(preset_path) as f: preset = json.load(f)['PresetList'][0]
+    def __rip_title(self, title_id: int, preset_path: str, output_path: str):
+        # load preset name
+        with open(preset_path) as f: preset_name = json.load(f)['PresetList'][0]['PresetName']
 
-        # create output dir if needed
+        # create output dir and unique temp dir for raw file
         output = Path(output_path)
         output.parent.mkdir(parents=True, exist_ok=True)
-
-        # create temp workspace if needed
-        ws = Path(self.raw_file_ws)
-        ws.mkdir(parents=True, exist_ok=True)
-
-        # create unique temp dir for raw file
-        raw_dir = tempfile.mkdtemp(dir=ws)
+        Path(self.raw_file_ws).mkdir(parents=True, exist_ok=True)
+        raw_dir = tempfile.mkdtemp(dir=self.raw_file_ws)
         self.temp_dirs.add(raw_dir)
         try:
             # rip title
@@ -193,11 +184,8 @@ class DiscMan:
                 asyncio.run(self.handbrake.convert_title_async(
                     raw_files[0],
                     output,
-                    1,
-                    opts={
-                        'preset_files': [preset_path],
-                        'preset': preset['PresetName'],
-                    },
+                    title=1,
+                    opts={'preset_files': [preset_path], 'preset': preset_name},
                     progress_handler=lambda p: self.__progress_update(p.task_description, p.percent, 100),
                     cancel=self.hb_cancel,
                 ))
@@ -212,11 +200,10 @@ class DiscMan:
             shutil.rmtree(raw_dir, ignore_errors=True)
             self.temp_dirs.discard(raw_dir)
 
-        return output
-
-    def __disc_present_check(self):
+    def __disc_present_check(self) -> bool:
+        # try reading the first sector of the disc
         try:
-            fd = os.open(self.device, os.O_RDONLY | getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_BINARY', 0))
+            fd = os.open(self.device, os.O_RDONLY | os.O_NONBLOCK)
         except OSError:
             return False
         try:
@@ -227,27 +214,26 @@ class DiscMan:
             os.close(fd)
 
     def __title_scan(self) -> bool:
+        # clear old titles and scan disc contents
+        self.disc_titles = None
+        self.__progress_update('Disc found, reading titles...', 0, 1)
         try:
-            # scan disc contents
             disc_info = self.makemkv.info()
 
             # save title info if disc is valid
-            if disc_info.get('disc', {}).get('type') in ('DVD', 'BD') and len(disc_info['titles']) > 0:
-                titles = []
-                for i, title in enumerate(disc_info['titles']):
-                    titles.append({
-                        'id': i,
-                        'file_output': title['file_output'],
-                        'size_human': title['size_human'],
-                        'length': title.get('length', ''),
-                    })
-                self.disc_titles = titles
-                return True
-            else:
-                self.disc_titles = None
-                return False
+            if disc_info.get('disc', {}).get('type') not in ('DVD', 'BD') or not disc_info['titles']: return False
+            self.disc_titles = [{
+                'id': i,
+                'file_output': title['file_output'],
+                'size_human': title['size_human'],
+                'length': title.get('length', ''),
+            } for i, title in enumerate(disc_info['titles'])]
+            return True
         except MakeMKVError:
-            self.disc_titles = None
+            return False
+        except Exception:
+            # malformed scan output
+            traceback.print_exc()
             return False
 
     # endregion: blocking disc management functions ---------------------------
@@ -255,59 +241,59 @@ class DiscMan:
     # region: manager thread --------------------------------------------------
 
     def __manager_loop(self):
+        prev_msg = ''
         while not self.stop_event.is_set():
-            job = self.get_job_state()
-            new_msg = f'{self.get_disc_state()} | {job["description"]} - {job["percent"]:.2f}'
-            if self.prev_msg != new_msg:
-                print(new_msg)
-                self.prev_msg = new_msg
+            # print state changes
+            msg = f'{self.disc_state} | {self.job_state_description} - {self.job_state_percent:.2f}'
+            if msg != prev_msg:
+                print(msg)
+                prev_msg = msg
 
-            match self.disc_state:
-                case DiscState.CHECKING_DISC:
-                    # initial check for whether a disc is present
-                    present = self.__disc_present_check()
-                    with self.disc_state_lock:
-                        self.disc_state = DiscState.SCANNING_DISC if present else DiscState.NO_DISC
-                case DiscState.NO_DISC:
-                    # check if any disc present
-                    if self.__disc_present_check():
-                        with self.disc_state_lock:
-                            self.disc_state = DiscState.SCANNING_DISC
-                case DiscState.SCANNING_DISC:
-                    # scan disc titles
-                    if self.__title_scan():
-                        # save titles switch to processing queue
-                        with self.disc_state_lock: self.disc_state = DiscState.DISC_READY
-                    else:
-                        # disc ejected mid-scan, or disc invalid
-                        present = self.__disc_present_check()
-                        with self.disc_state_lock:
-                            self.disc_state = DiscState.INVALID_DISC if present else DiscState.NO_DISC
-                case DiscState.DISC_READY:
-                    # cancel everything if the disc was ejected
-                    if self.__handle_eject(): continue
+            try:
+                match self.disc_state:
+                    case DiscState.CHECKING_DISC:
+                        # initial check for whether a disc is present
+                        self.disc_state = DiscState.SCANNING_DISC if self.__disc_present_check() else DiscState.NO_DISC
+                    case DiscState.NO_DISC:
+                        # check if any disc present
+                        if self.__disc_present_check(): self.disc_state = DiscState.SCANNING_DISC
+                        else: self.stop_event.wait(self.POLL_INTERVAL)
+                    case DiscState.SCANNING_DISC:
+                        # scan disc titles
+                        if self.__title_scan():
+                            self.disc_state = DiscState.DISC_READY
+                        else:
+                            # disc ejected mid-scan, or disc invalid
+                            self.disc_state = DiscState.INVALID_DISC if self.__disc_present_check() else DiscState.NO_DISC
+                    case DiscState.DISC_READY:
+                        # cancel everything if the disc was ejected
+                        if self.__handle_eject(): continue
 
-                    # process job queue
-                    job = self.__next_job()
-                    if job is None:
-                        # wait before checking the queue and disc again
-                        self.__progress_update("awaiting job", 0, 100)
-                        time.sleep(0.5)
-                        continue
-                    failed = False
-                    try:
-                        self.__rip_title(job.title_id, job.preset_path, job.output_path)
-                    except (Exception, asyncio.CancelledError):
-                        # killed processes raise errors when cancelled or shutting down
-                        if self.stop_event.is_set(): break
-                        if not self.cancel_event.is_set():
-                            traceback.print_exc()
-                            failed = True
-                    self.__finish_job(failed)
-                case DiscState.INVALID_DISC:
-                    # wait for disc eject
-                    if not self.__disc_present_check():
-                        with self.disc_state_lock: self.disc_state = DiscState.NO_DISC
+                        # process job queue
+                        job = self.__next_job()
+                        if job is None:
+                            # wait before checking the queue and disc again
+                            self.__progress_update('awaiting job', 0, 100)
+                            self.stop_event.wait(self.POLL_INTERVAL)
+                            continue
+                        failed = False
+                        try:
+                            self.__rip_title(job.title_id, job.preset_path, job.output_path)
+                        except (Exception, asyncio.CancelledError):
+                            # report failures unless cancelled or shutting down
+                            if self.stop_event.is_set(): break
+                            if not self.cancel_event.is_set():
+                                traceback.print_exc()
+                                failed = True
+                        self.__finish_job(failed)
+                    case DiscState.INVALID_DISC:
+                        # wait for disc eject
+                        if not self.__disc_present_check(): self.disc_state = DiscState.NO_DISC
+                        else: self.stop_event.wait(self.POLL_INTERVAL)
+            except Exception:
+                # report unexpected errors and retry
+                traceback.print_exc()
+                self.stop_event.wait(self.POLL_INTERVAL)
 
     # endregion: manager thread -----------------------------------------------
 
@@ -329,6 +315,9 @@ class DiscMan:
     def get_disc_state(self):
         return self.disc_state
 
+    def get_disc_titles(self):
+        return self.disc_titles
+
     def enqueue_title_rip(self, title_id: int, preset_id: int, output_path: str):
         job = RipTitle(title_id, self.__get_preset_path(preset_id), output_path)
         with self.job_lock:
@@ -341,19 +330,15 @@ class DiscMan:
     def get_queue_state(self) -> dict:
         # batch progress, overall is the fraction of queued jobs finished
         with self.job_lock:
-            total, done, failed = self.jobs_total, self.jobs_done, self.jobs_failed
-            active, step = self.job_active, self.job_step
-            current = Path(self.current_job.output_path).name if self.current_job else None
-        overall = done / total if total else 0.0
-        return {
-            'total': total,
-            'done': done,
-            'failed': failed,
-            'active': active,
-            'step': step,
-            'current': current,
-            'overall': min(overall, 1.0),
-        }
+            return {
+                'total': self.jobs_total,
+                'done': self.jobs_done,
+                'failed': self.jobs_failed,
+                'active': self.job_active,
+                'step': self.job_step,
+                'current': Path(self.current_job.output_path).name if self.current_job else None,
+                'overall': self.jobs_done / self.jobs_total if self.jobs_total else 0.0,
+            }
 
     def cancel_jobs(self):
         # drop queued jobs and abort the running one, returns immediately
@@ -362,9 +347,6 @@ class DiscMan:
             if not self.job_active: return
             self.cancel_event.set()
         self.__kill_running_processes()
-
-    def get_disc_titles(self):
-        return self.disc_titles
 
     def shutdown(self, timeout: float = 5.0):
         # stop manager thread and drop queued jobs
@@ -384,40 +366,18 @@ class DiscMan:
 
 jack = DiscMan('/dev/sr0', './video/raw', './presets')
 
+# expose disc manager api
+eel.expose(jack.get_job_state)
+eel.expose(jack.get_disc_titles)
+eel.expose(jack.get_presets)
+eel.expose(jack.enqueue_title_rip)
+eel.expose(jack.get_queue_state)
+eel.expose(jack.cancel_jobs)
+
+# disc state as its name string
 @eel.expose
 def get_disc_state():
-    global jack
     return jack.get_disc_state().name
-
-@eel.expose
-def get_job_state():
-    global jack
-    return jack.get_job_state()
-
-@eel.expose
-def get_disc_titles():
-    global jack
-    return jack.get_disc_titles()
-
-@eel.expose
-def get_presets():
-    global jack
-    return jack.get_presets()
-
-@eel.expose
-def enqueue_title_rip(title_id: int, preset_id: int, output_path: str):
-    global jack
-    return jack.enqueue_title_rip(title_id, preset_id, output_path)
-
-@eel.expose
-def get_queue_state():
-    global jack
-    return jack.get_queue_state()
-
-@eel.expose
-def cancel_jobs():
-    global jack
-    return jack.cancel_jobs()
 
 # endregion: eel functions ----------------------------------------------------
 

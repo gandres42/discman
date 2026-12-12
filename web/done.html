@@ -4,21 +4,9 @@
     <meta charset="UTF-8">
     <title>AutoRip</title>
     <link rel="stylesheet" href="css/10css.css">
+    <link rel="stylesheet" href="css/app.css">
     <script type="text/javascript" src="/eel.js"></script>
     <style>
-        html, body {
-            height: 100%;
-        }
-
-        /* center message and buttons in the window */
-        body {
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            gap: var(--spacing-3);
-        }
-
         #summary {
             color: var(--color-disabled-control-foreground);
             min-height: 20px;
@@ -29,16 +17,10 @@
             gap: var(--spacing-3);
             margin-top: var(--spacing-2);
         }
-
-        /* standard windows 10 dialog button size */
-        #buttons button {
-            min-width: 75px;
-            height: 23px;
-        }
     </style>
 </head>
-<body>
-    <h3>Job complete</h3>
+<body class="centered">
+    <h3 id="heading">Job complete</h3>
     <p id="summary"></p>
     <div id="buttons">
         <button id="start-over-btn">Start over</button>
@@ -46,6 +28,7 @@
     </div>
 
     <script>
+        const headingEl = document.getElementById('heading');
         const summaryEl = document.getElementById('summary');
 
         // show how many titles finished, and any failures
@@ -54,10 +37,12 @@
                 const queue = await eel.get_queue_state()();
                 if (queue.total === 0) return;
                 const succeeded = queue.done - queue.failed;
-                const noun = queue.total === 1 ? 'title' : 'titles';
+                const titles = n => `${n} ${n === 1 ? 'title' : 'titles'}`;
+                if (queue.failed === queue.total) headingEl.textContent = 'Job failed';
+                else if (queue.failed > 0) headingEl.textContent = 'Job finished with errors';
                 summaryEl.textContent = queue.failed > 0
-                    ? `${succeeded} of ${queue.total} ${noun} completed, ${queue.failed} failed`
-                    : `${succeeded} ${succeeded === 1 ? 'title' : 'titles'} completed`;
+                    ? `${succeeded} of ${titles(queue.total)} completed, ${queue.failed} failed`
+                    : `${titles(succeeded)} completed`;
             } catch (e) {
                 console.error('failed to get queue state', e);
             }
@@ -68,10 +53,8 @@
             window.location.href = 'setup.html';
         });
 
-        // closing the window shuts down the app
-        document.getElementById('exit-btn').addEventListener('click', () => {
-            window.close();
-        });
+        // close the window to exit the app
+        document.getElementById('exit-btn').addEventListener('click', () => window.close());
 
         // return to the start screen if the disc is ejected
         async function checkDisc() {

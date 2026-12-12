@@ -4,12 +4,9 @@
     <meta charset="UTF-8">
     <title>AutoRip</title>
     <link rel="stylesheet" href="css/10css.css">
+    <link rel="stylesheet" href="css/app.css">
     <script type="text/javascript" src="/eel.js"></script>
     <style>
-        html, body {
-            height: 100%;
-        }
-
         /* stack sections vertically, titles section takes the remaining height */
         body {
             display: flex;
@@ -23,8 +20,6 @@
         }
 
         #browse-btn {
-            min-width: 75px;
-            height: 23px;
             flex-shrink: 0;
         }
 
@@ -92,7 +87,7 @@
             height: 23px;
         }
 
-        /* hint text on the left, start button on the right */
+        /* right-aligned hint text followed by the start button */
         #footer {
             display: flex;
             align-items: center;
@@ -102,12 +97,6 @@
 
         #hint {
             color: var(--color-disabled-control-foreground);
-        }
-
-        /* standard windows 10 dialog button size */
-        #start-btn {
-            min-width: 75px;
-            height: 23px;
         }
     </style>
 </head>
@@ -138,6 +127,14 @@
         </div>
     </fieldset>
 
+    <template id="title-row-template">
+        <tr>
+            <td class="col-check"><input type="checkbox"></td>
+            <td class="col-title"><span class="title-details"></span></td>
+            <td><input type="text" spellcheck="false" disabled></td>
+        </tr>
+    </template>
+
     <fieldset>
         <legend>Compression preset</legend>
         <select id="preset-select"></select>
@@ -156,80 +153,53 @@
         const presetSelect = document.getElementById('preset-select');
         const hintEl = document.getElementById('hint');
         const startBtn = document.getElementById('start-btn');
+        const rowTemplate = document.getElementById('title-row-template');
 
         // one entry per disc title: { id, checkbox, filenameInput }
         let rows = [];
 
         // show a single message row in the titles table
         function showTableMessage(text) {
-            titlesBody.innerHTML = '';
-            const tr = document.createElement('tr');
-            tr.className = 'empty-row';
-            const td = document.createElement('td');
-            td.colSpan = 3;
-            td.textContent = text;
-            tr.appendChild(td);
-            titlesBody.appendChild(tr);
+            titlesBody.innerHTML = '<tr class="empty-row"><td colspan="3"></td></tr>';
+            titlesBody.querySelector('td').textContent = text;
         }
 
-        // build a table row for a disc title
-        function buildTitleRow(title) {
-            const tr = document.createElement('tr');
-
-            const checkTd = document.createElement('td');
-            checkTd.className = 'col-check';
-            const checkbox = document.createElement('input');
-            checkbox.type = 'checkbox';
-            checkTd.appendChild(checkbox);
-
-            const nameTd = document.createElement('td');
-            nameTd.className = 'col-title';
-            nameTd.textContent = `Title ${title.id}`;
-            const details = document.createElement('span');
-            details.className = 'title-details';
-            details.textContent = [title.length, title.size_human].filter(Boolean).join(' · ');
-            nameTd.appendChild(details);
-
-            const fileTd = document.createElement('td');
-            const filenameInput = document.createElement('input');
-            filenameInput.type = 'text';
+        // add a table row for a disc title
+        function addTitleRow(title) {
+            const tr = rowTemplate.content.firstElementChild.cloneNode(true);
+            const [checkbox, filenameInput] = tr.querySelectorAll('input');
+            tr.querySelector('.col-title').prepend(`Title ${title.id}`);
+            tr.querySelector('.title-details').textContent = [title.length, title.size_human].filter(Boolean).join(' · ');
             filenameInput.value = title.file_output;
-            filenameInput.spellcheck = false;
-            filenameInput.disabled = true;
-            fileTd.appendChild(filenameInput);
 
-            // filename is only editable while the title is selected
-            checkbox.addEventListener('change', () => {
-                filenameInput.disabled = !checkbox.checked;
-                validate();
-            });
+            checkbox.addEventListener('change', validate);
             filenameInput.addEventListener('input', validate);
 
-            tr.append(checkTd, nameTd, fileTd);
-            return { tr, row: { id: title.id, checkbox, filenameInput } };
+            titlesBody.appendChild(tr);
+            return { id: title.id, checkbox, filenameInput };
         }
 
         // check inputs, flag bad filenames and enable start when everything is valid
         function validate() {
+            // filename is only editable while the title is selected
+            for (const r of rows) r.filenameInput.disabled = !r.checkbox.checked;
+
             const selected = rows.filter(r => r.checkbox.checked);
 
             // keep select-all in step with the row checkboxes
             selectAllEl.checked = rows.length > 0 && selected.length === rows.length;
             selectAllEl.indeterminate = selected.length > 0 && selected.length < rows.length;
 
-            // flag empty and duplicate filenames among selected titles
-            const counts = new Map();
-            for (const r of selected) {
-                const name = r.filenameInput.value.trim().toLowerCase();
-                counts.set(name, (counts.get(name) ?? 0) + 1);
-            }
+            // flag empty, path-like and duplicate filenames among selected titles
+            const nameKey = r => r.filenameInput.value.trim().toLowerCase();
             let badName = null;
             for (const r of rows) {
-                const name = r.filenameInput.value.trim().toLowerCase();
+                const name = nameKey(r);
                 let problem = null;
                 if (r.checkbox.checked) {
                     if (name === '') problem = 'Filenames cannot be empty';
-                    else if (counts.get(name) > 1) problem = 'Filenames must be unique';
+                    else if (/[\\/]/.test(name) || name === '.' || name === '..') problem = 'Filenames cannot contain / or \\';
+                    else if (selected.filter(s => nameKey(s) === name).length > 1) problem = 'Filenames must be unique';
                 }
                 r.filenameInput.classList.toggle('is-invalid', problem !== null);
                 badName ??= problem;
@@ -263,10 +233,7 @@
 
         // select or clear every title
         selectAllEl.addEventListener('change', () => {
-            for (const r of rows) {
-                r.checkbox.checked = selectAllEl.checked;
-                r.filenameInput.disabled = !selectAllEl.checked;
-            }
+            for (const r of rows) r.checkbox.checked = selectAllEl.checked;
             validate();
         });
 
@@ -292,7 +259,7 @@
 
         // load disc titles and presets from the backend
         async function init() {
-            // folder picker only exists inside the electron shell
+            // disable browse outside the electron shell
             browseBtn.disabled = !window.autorip;
 
             const [titles, presets] = await Promise.all([
@@ -300,19 +267,14 @@
                 eel.get_presets()(),
             ]);
 
-            presetSelect.innerHTML = '';
             presets.forEach((name, i) => presetSelect.add(new Option(name, i)));
 
-            if (!titles || titles.length === 0) {
+            if (!titles?.length) {
                 showTableMessage('No titles found on disc');
                 selectAllEl.disabled = true;
             } else {
                 titlesBody.innerHTML = '';
-                rows = titles.map(title => {
-                    const { tr, row } = buildTitleRow(title);
-                    titlesBody.appendChild(tr);
-                    return row;
-                });
+                rows = titles.map(addTitleRow);
             }
             validate();
         }

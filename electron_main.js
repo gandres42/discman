@@ -6,10 +6,9 @@ const url = process.argv[process.argv.length - 1];
 
 function createWindow() {
   const win = new BrowserWindow({
-    width: 1000,
-    height: 700,
+    width: 700,
+    height: 500,
     webPreferences: {
-      contextIsolation: true,
       preload: path.join(__dirname, 'electron_preload.js'),
     },
   });
@@ -29,4 +28,3 @@ ipcMain.handle('select-folder', async (event) => {
 Menu.setApplicationMenu(null);
 
 app.whenReady().then(createWindow);
-app.on('window-all-closed', () => app.quit());
