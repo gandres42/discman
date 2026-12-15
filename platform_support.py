@@ -1,0 +1,121 @@
+# platform specific lookups for the optical drive and external tools
+import ctypes
+import importlib
+import os
+import shutil
+import string
+import sys
+from pathlib import Path
+
+IS_WINDOWS = sys.platform == 'win32'
+
+# windows constants
+DRIVE_CDROM = 5
+SEM_FAILCRITICALERRORS = 0x0001
+SEM_NOOPENFILEERRORBOX = 0x8000
+
+
+def _program_files() -> list[Path]:
+    # program files dirs, 64 bit first
+    dirs = [os.environ.get('ProgramFiles'), os.environ.get('ProgramFiles(x86)'), os.environ.get('ProgramW6432')]
+    return list(dict.fromkeys(Path(d) for d in dirs if d))
+
+
+def _first_existing(names: list[str], paths: list[Path]) -> str | None:
+    # first executable found on PATH by name, then at a known install path
+    for name in names:
+        if found := shutil.which(name): return found
+    for path in paths:
+        if path.is_file(): return str(path)
+    return None
+
+
+# region: optical drive -------------------------------------------------------
+
+def default_device() -> str:
+    # DISCMAN_DEVICE overrides the drive, otherwise use the platform default
+    if device := os.environ.get('DISCMAN_DEVICE'): return device
+    if not IS_WINDOWS: return '/dev/sr0'
+
+    # first optical drive letter, e.g. 'E:'
+    kernel32 = ctypes.windll.kernel32
+    for letter in string.ascii_uppercase:
+        if kernel32.GetDriveTypeW(f'{letter}:\\') == DRIVE_CDROM: return f'{letter}:'
+    raise RuntimeError('no optical drive found, set DISCMAN_DEVICE to the drive letter (e.g. E:)')
+
+
+def disc_present(device: str) -> bool:
+    return _disc_present_windows(device) if IS_WINDOWS else _disc_present_posix(device)
+
+
+def _disc_present_posix(device: str) -> bool:
+    # try reading the first sector of the disc
+    try:
+        fd = os.open(device, os.O_RDONLY | os.O_NONBLOCK)
+    except OSError:
+        return False
+    try:
+        return len(os.read(fd, 2048)) > 0
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
+
+
+def _disc_present_windows(device: str) -> bool:
+    # a drive only reports volume info once a readable disc is mounted
+    kernel32 = ctypes.windll.kernel32
+    root = device.rstrip('\\/') + '\\'
+
+    # suppress the 'insert a disc' error dialog while checking an empty drive
+    old_mode = ctypes.c_uint()
+    kernel32.SetThreadErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX, ctypes.byref(old_mode))
+    try:
+        return bool(kernel32.GetVolumeInformationW(root, None, 0, None, None, None, None, 0))
+    finally:
+        kernel32.SetThreadErrorMode(old_mode.value, None)
+
+# endregion: optical drive ----------------------------------------------------
+
+
+# region: external tools ------------------------------------------------------
+
+def register_makemkvcon():
+    # the makemkv package only looks for makemkvcon.exe, but windows installs ship makemkvcon64.exe
+    if not IS_WINDOWS: return
+    found = _first_existing(
+        ['makemkvcon64', 'makemkvcon'],
+        [d / 'MakeMKV' / exe for d in _program_files() for exe in ('makemkvcon64.exe', 'makemkvcon.exe')],
+    )
+    if found is None: return
+    binaries = importlib.import_module('makemkv.makemkv').MAKEMKVCON_BINARIES
+    if found not in binaries: binaries.insert(0, found)
+
+
+def find_handbrakecli() -> str | None:
+    # HandBrakeCLI path, or None to let pyhandbrake search HANDBRAKECLI and PATH
+    if not IS_WINDOWS or os.environ.get('HANDBRAKECLI'): return None
+    return _first_existing(
+        ['HandBrakeCLI'],
+        [d / sub / 'HandBrakeCLI.exe' for d in _program_files() for sub in ('HandBrakeCLI', 'HandBrake')],
+    )
+
+
+def find_electron() -> str | None:
+    # electron executable, or None to let eel search for it
+    if not IS_WINDOWS: return None
+    launcher = shutil.which('electron')
+    if launcher is None: return None
+    launcher_path = Path(launcher)
+    if launcher_path.suffix.lower() == '.exe': return launcher
+
+    # eel can't launch the electron.bat/.cmd wrapper, resolve the real exe behind it
+    bin_dir = launcher_path.parent
+    for exe in (
+        bin_dir.parent / 'lib' / 'electron' / 'electron.exe',  # conda-forge (pixi)
+        bin_dir / 'node_modules' / 'electron' / 'dist' / 'electron.exe',  # npm
+    ):
+        if exe.is_file(): return str(exe)
+    return None
+
+# endregion: external tools ---------------------------------------------------

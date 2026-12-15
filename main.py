@@ -15,6 +15,8 @@ from handbrake import HandBrake
 from handbrake.canceller import Canceller
 from makemkv import MakeMKV, MakeMKVError
 
+import platform_support
+
 # disc states
 class DiscState(Enum):
     NO_DISC = 0
@@ -43,7 +45,7 @@ class DiscMan:
         self.raw_file_ws = raw_file_ws
         self.device = device
         self.makemkv = MakeMKV(device, progress_handler=self.__progress_update) # pyrefly: ignore[bad-argument-type]
-        self.handbrake = HandBrake()
+        self.handbrake = HandBrake(platform_support.find_handbrakecli())
 
         # presets
         self.preset_dir = preset_dir
@@ -158,7 +160,7 @@ class DiscMan:
 
     def __rip_title(self, title_id: int, preset_path: str, output_path: str):
         # load preset name
-        with open(preset_path) as f: preset_name = json.load(f)['PresetList'][0]['PresetName']
+        with open(preset_path, encoding='utf-8') as f: preset_name = json.load(f)['PresetList'][0]['PresetName']
 
         # create output dir and unique temp dir for raw file
         output = Path(output_path)
@@ -201,17 +203,7 @@ class DiscMan:
             self.temp_dirs.discard(raw_dir)
 
     def __disc_present_check(self) -> bool:
-        # try reading the first sector of the disc
-        try:
-            fd = os.open(self.device, os.O_RDONLY | os.O_NONBLOCK)
-        except OSError:
-            return False
-        try:
-            return len(os.read(fd, 2048)) > 0
-        except OSError:
-            return False
-        finally:
-            os.close(fd)
+        return platform_support.disc_present(self.device)
 
     def __title_scan(self) -> bool:
         # clear old titles and scan disc contents
@@ -364,7 +356,8 @@ class DiscMan:
 
 # region: eel functions -------------------------------------------------------
 
-jack = DiscMan('/dev/sr0', './video/raw', './presets')
+platform_support.register_makemkvcon()
+jack = DiscMan(platform_support.default_device(), './video/raw', './presets')
 
 # expose disc manager api
 eel.expose(jack.get_job_state)
@@ -385,6 +378,7 @@ def get_disc_state():
 exit_code = 0
 try:
     eel.init('web')
+    if electron := platform_support.find_electron(): eel.browsers.set_path('electron', electron)
     eel.start('index.html', mode='electron')
 except KeyboardInterrupt:
     exit_code = 130

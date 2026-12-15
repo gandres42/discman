@@ -4,3 +4,5 @@
 
 # video workspace
 video
+# python bytecode
+__pycache__/
