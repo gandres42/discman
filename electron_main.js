@@ -58,7 +58,12 @@ ipcMain.handle('open-settings', (event) => {
       preload: path.join(__dirname, 'electron_preload.js'),
     },
   });
-  settingsWin.once('ready-to-show', () => settingsWin.show());
+  // show on first paint, or once loaded if ready-to-show never fires (linux)
+  const showSettings = () => {
+    if (settingsWin && !settingsWin.isVisible()) settingsWin.show();
+  };
+  settingsWin.once('ready-to-show', showSettings);
+  settingsWin.webContents.once('did-finish-load', showSettings);
   settingsWin.on('closed', () => { settingsWin = null; });
   // served by the same eel server as the page that opened it
   settingsWin.loadURL(new URL('settings.html', event.sender.getURL()).href);
