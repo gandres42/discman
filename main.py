@@ -42,8 +42,11 @@ class DiscMan:
     # seconds between disc and queue checks while waiting
     POLL_INTERVAL = 0.5
 
-    def __init__(self, device: str, raw_file_ws: str, preset_dir: str):
-        self.raw_file_ws = raw_file_ws
+    # raw file workspace when no temp dir is set
+    DEFAULT_RAW_FILE_WS = './video/raw'
+
+    def __init__(self, device: str, settings: Settings, preset_dir: str):
+        self.settings = settings
         self.device = device
         self.makemkv = MakeMKV(device, progress_handler=self.__progress_update) # pyrefly: ignore[bad-argument-type]
         self.handbrake = HandBrake(platform_support.find_handbrakecli())
@@ -54,6 +57,7 @@ class DiscMan:
         # inserted disc state
         self.disc_state = DiscState.CHECKING_DISC
         self.disc_titles = None
+        self.disc_name: str | None = None
 
         # current step progress
         self.job_state_description: str = 'idle'
@@ -117,6 +121,7 @@ class DiscMan:
         self.cancel_jobs()
         self.disc_state = DiscState.NO_DISC
         self.disc_titles = None
+        self.disc_name = None
         return True
 
     def __next_job(self) -> RipTitle | None:
@@ -137,6 +142,10 @@ class DiscMan:
             self.job_step = 0
             self.current_job = None
             self.cancel_event.clear()
+
+    def __raw_file_ws(self) -> str:
+        # temp dir from settings, read per job so changes apply to the next rip
+        return self.settings.get()['temp_dir'] or self.DEFAULT_RAW_FILE_WS
 
     def __get_preset_path(self, preset_id: int) -> str:
         # look up preset path by its index in the sorted preset list
@@ -166,8 +175,9 @@ class DiscMan:
         # create output dir and unique temp dir for raw file
         output = Path(output_path)
         output.parent.mkdir(parents=True, exist_ok=True)
-        Path(self.raw_file_ws).mkdir(parents=True, exist_ok=True)
-        raw_dir = tempfile.mkdtemp(dir=self.raw_file_ws)
+        raw_file_ws = self.__raw_file_ws()
+        Path(raw_file_ws).mkdir(parents=True, exist_ok=True)
+        raw_dir = tempfile.mkdtemp(dir=raw_file_ws)
         self.temp_dirs.add(raw_dir)
         try:
             # rip title
@@ -209,11 +219,13 @@ class DiscMan:
     def __title_scan(self) -> bool:
         # clear old titles and scan disc contents
         self.disc_titles = None
+        self.disc_name = None
         self.__progress_update('Disc found, reading titles...', 0, 1)
         try:
             disc_info = self.makemkv.info()
 
             # save title info if disc is valid
+            print(disc_info)
             if disc_info.get('disc', {}).get('type') not in ('DVD', 'BD') or not disc_info['titles']: return False
             self.disc_titles = [{
                 'id': i,
@@ -221,6 +233,10 @@ class DiscMan:
                 'size_human': title['size_human'],
                 'length': title.get('length', ''),
             } for i, title in enumerate(disc_info['titles'])]
+
+            # disc title if the disc has one, otherwise its volume label
+            disc = disc_info['disc']
+            self.disc_name = disc.get('name') or disc.get('volume_name') or None
             return True
         except MakeMKVError:
             return False
@@ -311,7 +327,22 @@ class DiscMan:
     def get_disc_titles(self):
         return self.disc_titles
 
-    def enqueue_title_rip(self, title_id: int, preset_id: int, output_path: str):
+    def get_disc_folder(self) -> str | None:
+        # disc name made safe to use as an output folder name
+        return platform_support.safe_folder_name(self.disc_name) if self.disc_name else None
+
+    def get_default_output_dir(self) -> str | None:
+        # folder named after the disc in the default output folder, None if no default is set
+        root = self.settings.get()['default_output_dir']
+        if not root: return None
+        folder = self.get_disc_folder()
+        return str(Path(root) / folder if folder else Path(root))
+
+    def enqueue_title_rip(self, title_id: int, preset_id: int, output_dir: str, filename: str):
+        # join here so the output path uses this os's separators
+        if filename in ('', '.', '..') or Path(filename).name != filename:
+            raise ValueError(f'invalid output filename {filename!r}')
+        output_path = str(Path(output_dir) / filename)
         job = RipTitle(title_id, self.__get_preset_path(preset_id), output_path)
         with self.job_lock:
             # start a new batch if nothing is queued or running
@@ -357,20 +388,22 @@ class DiscMan:
 
 # region: eel functions -------------------------------------------------------
 
+# persistent user settings
+user_settings = Settings(default_settings_path())
+
 platform_support.register_makemkvcon()
-jack = DiscMan(platform_support.default_device(), './video/raw', './presets')
+jack = DiscMan(platform_support.default_device(), user_settings, './presets')
 
 # expose disc manager api
 eel.expose(jack.get_job_state)
 eel.expose(jack.get_disc_titles)
+eel.expose(jack.get_default_output_dir)
 eel.expose(jack.get_presets)
 eel.expose(jack.enqueue_title_rip)
 eel.expose(jack.get_queue_state)
 eel.expose(jack.cancel_jobs)
 
-# persistent user settings
-user_settings = Settings(default_settings_path())
-
+# user settings api
 @eel.expose
 def get_settings() -> dict:
     return user_settings.get()

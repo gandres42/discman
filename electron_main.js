@@ -12,7 +12,7 @@ const MAX_LOAD_RETRIES = 40;
 function createWindow() {
   const win = new BrowserWindow({
     width: 700,
-    height: 500,
+    height: 600,
     webPreferences: {
       preload: path.join(__dirname, 'electron_preload.js'),
     },

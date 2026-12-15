@@ -2,6 +2,7 @@
 import ctypes
 import importlib
 import os
+import re
 import shutil
 import string
 import sys
@@ -41,6 +42,27 @@ def config_dir() -> Path:
     return Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / APP_NAME
 
 # endregion: config -----------------------------------------------------------
+
+
+# region: filenames -----------------------------------------------------------
+
+# names windows reserves for devices, invalid as file or folder names
+RESERVED_NAMES = {'CON', 'PRN', 'AUX', 'NUL', *(f'COM{i}' for i in range(1, 10)), *(f'LPT{i}' for i in range(1, 10))}
+
+
+def safe_folder_name(name: str) -> str | None:
+    # make a disc name usable as a folder name on any platform, None if nothing usable is left
+    name = name.replace(':', ' -')  # 'Movie: Subtitle' -> 'Movie - Subtitle'
+    name = re.sub(r'\s+', ' ', name)
+    name = re.sub(r'[<>"/\\|?*\x00-\x1f]', '_', name).strip().rstrip('. ')
+    if not name: return None
+
+    # windows reserves device names even with an extension, so mark the part before the first dot
+    stem, dot, rest = name.partition('.')
+    if stem.upper() in RESERVED_NAMES: name = f'{stem}_{dot}{rest}'
+    return name
+
+# endregion: filenames --------------------------------------------------------
 
 
 # region: optical drive -------------------------------------------------------

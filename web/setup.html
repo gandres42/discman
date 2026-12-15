@@ -222,11 +222,6 @@
             startBtn.disabled = hint !== '';
         }
 
-        // join output folder and filename into one path
-        function joinPath(dir, name) {
-            return `${dir.replace(/[\\/]+$/, '')}/${name}`;
-        }
-
         // open the native folder picker
         browseBtn.addEventListener('click', async () => {
             const dir = await window.autorip.selectFolder();
@@ -256,7 +251,7 @@
             const presetId = Number(presetSelect.value);
             try {
                 for (const r of rows.filter(r => r.checkbox.checked)) {
-                    await eel.enqueue_title_rip(r.id, presetId, joinPath(dir, r.filenameInput.value.trim()))();
+                    await eel.enqueue_title_rip(r.id, presetId, dir, r.filenameInput.value.trim())();
                 }
                 window.location.href = 'progress.html';
             } catch (e) {
@@ -272,10 +267,14 @@
             browseBtn.disabled = !window.autorip;
             settingsBtn.disabled = !window.autorip;
 
-            const [titles, presets] = await Promise.all([
+            const [titles, presets, defaultOutputDir] = await Promise.all([
                 eel.get_disc_titles()(),
                 eel.get_presets()(),
+                eel.get_default_output_dir()(),
             ]);
+
+            // default to a folder named after the disc in the default output folder, unless one was already entered
+            if (defaultOutputDir && !outputDirEl.value.trim()) outputDirEl.value = defaultOutputDir;
 
             presets.forEach((name, i) => presetSelect.add(new Option(name, i)));
 
