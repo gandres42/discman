@@ -81,14 +81,14 @@
         // enable or disable every control while loading or saving
         function setBusy(busy) {
             for (const input of Object.values(fields)) input.disabled = busy;
-            for (const btn of browseBtns) btn.disabled = busy || !window.autorip;
+            for (const btn of browseBtns) btn.disabled = busy || !window.discman;
             okBtn.disabled = busy;
         }
 
         // fill a path input from the native folder picker
         for (const btn of browseBtns) {
             btn.addEventListener('click', async () => {
-                const dir = await window.autorip.selectFolder();
+                const dir = await window.discman.selectFolder();
                 if (dir) document.getElementById(btn.dataset.target).value = dir;
             });
         }

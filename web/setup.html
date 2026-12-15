@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <title>AutoRip</title>
+    <title>DiscMan</title>
     <link rel="stylesheet" href="css/10css.css">
     <link rel="stylesheet" href="css/app.css">
     <script type="text/javascript" src="/eel.js"></script>
@@ -224,7 +224,7 @@
 
         // open the native folder picker
         browseBtn.addEventListener('click', async () => {
-            const dir = await window.autorip.selectFolder();
+            const dir = await window.discman.selectFolder();
             if (dir) {
                 outputDirEl.value = dir;
                 validate();
@@ -233,7 +233,7 @@
         outputDirEl.addEventListener('input', validate);
 
         // open the settings dialog
-        settingsBtn.addEventListener('click', () => window.autorip.openSettings());
+        settingsBtn.addEventListener('click', () => window.discman.openSettings());
 
         // select or clear every title
         selectAllEl.addEventListener('change', () => {
@@ -264,8 +264,8 @@
         // load disc titles and presets from the backend
         async function init() {
             // disable native dialogs outside the electron shell
-            browseBtn.disabled = !window.autorip;
-            settingsBtn.disabled = !window.autorip;
+            browseBtn.disabled = !window.discman;
+            settingsBtn.disabled = !window.discman;
 
             const [titles, presets, defaultPreset, defaultOutputDir] = await Promise.all([
                 eel.get_disc_titles()(),

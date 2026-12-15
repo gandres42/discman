@@ -34,7 +34,7 @@ class MakeMKVActivation:
 
     def fetch_beta_key(self) -> str:
         # download the forum post and pull the current beta key out of it
-        request = urllib.request.Request(self.BETA_KEY_URL, headers={'User-Agent': 'Mozilla/5.0 (compatible; autorip)'})
+        request = urllib.request.Request(self.BETA_KEY_URL, headers={'User-Agent': 'Mozilla/5.0 (compatible; discman)'})
         try:
             with urllib.request.urlopen(request, timeout=self.FETCH_TIMEOUT) as response:
                 page = response.read().decode('utf-8', errors='replace')
