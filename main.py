@@ -49,6 +49,8 @@ class DiscMan:
     ACTIVATION_RETRY_INTERVAL = 30.0
     # seconds the activating status stays up, saving the key alone is too quick to see
     ACTIVATING_MIN_DISPLAY = 1.0
+    # preset picked by default for each makemkv disc type
+    DISC_TYPE_PRESETS = {'BD': 'BluRay', 'DVD': 'DVD'}
 
     def __init__(self, device: str, settings: Settings, preset_dir: str):
         self.settings = settings
@@ -63,6 +65,7 @@ class DiscMan:
         self.disc_state = DiscState.CHECKING_ACTIVATION
         self.disc_titles = None
         self.disc_name: str | None = None
+        self.disc_type: str | None = None  # makemkv disc type, 'DVD' or 'BD'
 
         # current step progress
         self.job_state_description: str = 'idle'
@@ -131,6 +134,7 @@ class DiscMan:
         self.disc_state = DiscState.NO_DISC
         self.disc_titles = None
         self.disc_name = None
+        self.disc_type = None
         return True
 
     def __next_job(self) -> RipTitle | None:
@@ -230,6 +234,7 @@ class DiscMan:
         # clear old titles and scan disc contents
         self.disc_titles = None
         self.disc_name = None
+        self.disc_type = None
         self.__progress_update('Disc found, reading titles...', 0, 1)
         try:
             disc_info = self.makemkv.info()
@@ -247,6 +252,7 @@ class DiscMan:
             # disc title if the disc has one, otherwise its volume label
             disc = disc_info['disc']
             self.disc_name = disc.get('name') or disc.get('volume_name') or None
+            self.disc_type = disc['type']
             return True
         except MakeMKVError:
             return False
@@ -347,6 +353,13 @@ class DiscMan:
             return []
         return sorted(p.stem for p in preset_dir.glob('*.json'))
 
+    def get_default_preset(self) -> int | None:
+        # id of the preset matching the disc type, None if there's no disc or no matching preset
+        wanted = self.DISC_TYPE_PRESETS.get(self.disc_type or '')
+        if wanted is None: return None
+        names = [name.lower() for name in self.get_presets()]
+        return names.index(wanted.lower()) if wanted.lower() in names else None
+
     def get_job_state(self) -> dict:
         # job description and progress as a fraction from 0 to 1
         return {
@@ -432,6 +445,7 @@ eel.expose(jack.get_job_state)
 eel.expose(jack.get_disc_titles)
 eel.expose(jack.get_default_output_dir)
 eel.expose(jack.get_presets)
+eel.expose(jack.get_default_preset)
 eel.expose(jack.enqueue_title_rip)
 eel.expose(jack.get_queue_state)
 eel.expose(jack.cancel_jobs)

@@ -267,9 +267,10 @@
             browseBtn.disabled = !window.autorip;
             settingsBtn.disabled = !window.autorip;
 
-            const [titles, presets, defaultOutputDir] = await Promise.all([
+            const [titles, presets, defaultPreset, defaultOutputDir] = await Promise.all([
                 eel.get_disc_titles()(),
                 eel.get_presets()(),
+                eel.get_default_preset()(),
                 eel.get_default_output_dir()(),
             ]);
 
@@ -277,6 +278,8 @@
             if (defaultOutputDir && !outputDirEl.value.trim()) outputDirEl.value = defaultOutputDir;
 
             presets.forEach((name, i) => presetSelect.add(new Option(name, i)));
+            // pick the preset matching the disc type (dvd or blu-ray)
+            if (defaultPreset !== null) presetSelect.value = String(defaultPreset);
 
             if (!titles?.length) {
                 showTableMessage('No titles found on disc');
