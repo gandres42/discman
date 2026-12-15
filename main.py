@@ -42,9 +42,6 @@ class DiscMan:
     # seconds between disc and queue checks while waiting
     POLL_INTERVAL = 0.5
 
-    # raw file workspace when no temp dir is set
-    DEFAULT_RAW_FILE_WS = './video/raw'
-
     def __init__(self, device: str, settings: Settings, preset_dir: str):
         self.settings = settings
         self.device = device
@@ -145,7 +142,8 @@ class DiscMan:
 
     def __raw_file_ws(self) -> str:
         # temp dir from settings, read per job so changes apply to the next rip
-        return self.settings.get()['temp_dir'] or self.DEFAULT_RAW_FILE_WS
+        # unset uses the system temp dir: $TMPDIR, $TEMP or $TMP if set, else ~\AppData\Local\Temp on windows or /tmp on linux
+        return self.settings.get()['temp_dir'] or tempfile.gettempdir()
 
     def __get_preset_path(self, preset_id: int) -> str:
         # look up preset path by its index in the sorted preset list
@@ -177,7 +175,7 @@ class DiscMan:
         output.parent.mkdir(parents=True, exist_ok=True)
         raw_file_ws = self.__raw_file_ws()
         Path(raw_file_ws).mkdir(parents=True, exist_ok=True)
-        raw_dir = tempfile.mkdtemp(dir=raw_file_ws)
+        raw_dir = tempfile.mkdtemp(prefix=f'{platform_support.APP_NAME}-', dir=raw_file_ws)
         self.temp_dirs.add(raw_dir)
         try:
             # rip title
