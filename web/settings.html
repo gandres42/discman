@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Settings</title>
+    <link rel="stylesheet" href="css/10css.css">
+    <link rel="stylesheet" href="css/app.css">
+    <script type="text/javascript" src="/eel.js"></script>
+    <style>
+        /* folders section on top, buttons pinned to the bottom */
+        body {
+            display: flex;
+            flex-direction: column;
+            gap: var(--spacing-3);
+            padding: var(--spacing-4);
+        }
+
+        fieldset {
+            min-width: 0;
+        }
+
+        /* label, path input and browse button per row */
+        #folders {
+            display: grid;
+            grid-template-columns: auto 1fr auto;
+            align-items: center;
+            gap: var(--spacing-3);
+        }
+
+        #folders input {
+            min-width: 0;
+        }
+
+        /* status text on the left, dialog buttons on the right */
+        #footer {
+            display: flex;
+            align-items: center;
+            justify-content: flex-end;
+            gap: var(--spacing-3);
+            margin-top: auto;
+        }
+
+        #status {
+            margin-right: auto;
+            color: var(--color-disabled-control-foreground);
+        }
+    </style>
+</head>
+<body>
+    <fieldset>
+        <legend>Folders</legend>
+        <div id="folders">
+            <label for="default-output-dir">Default output folder:</label>
+            <input id="default-output-dir" type="text" placeholder="Not set" spellcheck="false" disabled>
+            <button class="browse-btn" data-target="default-output-dir" disabled>Browse...</button>
+
+            <label for="temp-dir">Temporary folder:</label>
+            <input id="temp-dir" type="text" placeholder="Not set" spellcheck="false" disabled>
+            <button class="browse-btn" data-target="temp-dir" disabled>Browse...</button>
+        </div>
+    </fieldset>
+
+    <div id="footer">
+        <span id="status">Loading settings...</span>
+        <button id="ok-btn" disabled>OK</button>
+        <button id="cancel-btn">Cancel</button>
+    </div>
+
+    <script>
+        const statusEl = document.getElementById('status');
+        const okBtn = document.getElementById('ok-btn');
+        const cancelBtn = document.getElementById('cancel-btn');
+        const browseBtns = document.querySelectorAll('.browse-btn');
+
+        // setting key for each input
+        const fields = {
+            default_output_dir: document.getElementById('default-output-dir'),
+            temp_dir: document.getElementById('temp-dir'),
+        };
+
+        // enable or disable every control while loading or saving
+        function setBusy(busy) {
+            for (const input of Object.values(fields)) input.disabled = busy;
+            for (const btn of browseBtns) btn.disabled = busy || !window.autorip;
+            okBtn.disabled = busy;
+        }
+
+        // fill a path input from the native folder picker
+        for (const btn of browseBtns) {
+            btn.addEventListener('click', async () => {
+                const dir = await window.autorip.selectFolder();
+                if (dir) document.getElementById(btn.dataset.target).value = dir;
+            });
+        }
+
+        // save every field and close
+        async function save() {
+            if (okBtn.disabled) return;
+            setBusy(true);
+            statusEl.textContent = 'Saving...';
+            const changes = Object.fromEntries(Object.entries(fields).map(([key, input]) => [key, input.value.trim()]));
+            try {
+                await eel.save_settings(changes)();
+                window.close();
+            } catch (e) {
+                console.error('failed to save settings', e);
+                statusEl.textContent = 'Failed to save settings';
+                setBusy(false);
+            }
+        }
+
+        okBtn.addEventListener('click', save);
+        cancelBtn.addEventListener('click', () => window.close());
+
+        // enter saves, escape cancels
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') window.close();
+            else if (e.key === 'Enter' && e.target.tagName !== 'BUTTON') save();
+        });
+
+        // load saved settings into the inputs
+        async function init() {
+            const settings = await eel.get_settings()();
+            for (const [key, input] of Object.entries(fields)) input.value = settings[key] ?? '';
+            statusEl.textContent = '';
+            setBusy(false);
+        }
+
+        init().catch(e => {
+            console.error('failed to load settings', e);
+            statusEl.textContent = 'Failed to load settings';
+        });
+    </script>
+</body>
+</html>

@@ -16,6 +16,7 @@ from handbrake.canceller import Canceller
 from makemkv import MakeMKV, MakeMKVError
 
 import platform_support
+from settings import Settings, default_path as default_settings_path
 
 # disc states
 class DiscState(Enum):
@@ -366,6 +367,17 @@ eel.expose(jack.get_presets)
 eel.expose(jack.enqueue_title_rip)
 eel.expose(jack.get_queue_state)
 eel.expose(jack.cancel_jobs)
+
+# persistent user settings
+user_settings = Settings(default_settings_path())
+
+@eel.expose
+def get_settings() -> dict:
+    return user_settings.get()
+
+@eel.expose
+def save_settings(changes: dict) -> dict:
+    return user_settings.update(changes)
 
 # disc state as its name string
 @eel.expose

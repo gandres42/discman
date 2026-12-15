@@ -3,4 +3,5 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('autorip', {
   selectFolder: () => ipcRenderer.invoke('select-folder'),
+  openSettings: () => ipcRenderer.invoke('open-settings'),
 });

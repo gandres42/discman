@@ -30,6 +30,19 @@ def _first_existing(names: list[str], paths: list[Path]) -> str | None:
     return None
 
 
+# region: config --------------------------------------------------------------
+
+APP_NAME = 'autorip'
+
+
+def config_dir() -> Path:
+    # per user config dir: %APPDATA%\autorip on windows, $XDG_CONFIG_HOME/autorip elsewhere
+    if IS_WINDOWS and (appdata := os.environ.get('APPDATA')): return Path(appdata) / APP_NAME
+    return Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / APP_NAME
+
+# endregion: config -----------------------------------------------------------
+
+
 # region: optical drive -------------------------------------------------------
 
 def default_device() -> str:

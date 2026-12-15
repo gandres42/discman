@@ -87,12 +87,16 @@
             height: 23px;
         }
 
-        /* right-aligned hint text followed by the start button */
+        /* settings button on the left, hint text and start button on the right */
         #footer {
             display: flex;
             align-items: center;
             justify-content: flex-end;
             gap: var(--spacing-3);
+        }
+
+        #settings-btn {
+            margin-right: auto;
         }
 
         #hint {
@@ -141,6 +145,7 @@
     </fieldset>
 
     <div id="footer">
+        <button id="settings-btn">Settings...</button>
         <span id="hint"></span>
         <button id="start-btn" disabled>Start</button>
     </div>
@@ -153,6 +158,7 @@
         const presetSelect = document.getElementById('preset-select');
         const hintEl = document.getElementById('hint');
         const startBtn = document.getElementById('start-btn');
+        const settingsBtn = document.getElementById('settings-btn');
         const rowTemplate = document.getElementById('title-row-template');
 
         // one entry per disc title: { id, checkbox, filenameInput }
@@ -231,6 +237,9 @@
         });
         outputDirEl.addEventListener('input', validate);
 
+        // open the settings dialog
+        settingsBtn.addEventListener('click', () => window.autorip.openSettings());
+
         // select or clear every title
         selectAllEl.addEventListener('change', () => {
             for (const r of rows) r.checkbox.checked = selectAllEl.checked;
@@ -259,8 +268,9 @@
 
         // load disc titles and presets from the backend
         async function init() {
-            // disable browse outside the electron shell
+            // disable native dialogs outside the electron shell
             browseBtn.disabled = !window.autorip;
+            settingsBtn.disabled = !window.autorip;
 
             const [titles, presets] = await Promise.all([
                 eel.get_disc_titles()(),

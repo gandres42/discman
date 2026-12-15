@@ -36,6 +36,34 @@ ipcMain.handle('select-folder', async (event) => {
   return result.canceled ? null : result.filePaths[0];
 });
 
+// settings dialog, a single modal window over the window that opened it
+let settingsWin = null;
+ipcMain.handle('open-settings', (event) => {
+  if (settingsWin) {
+    settingsWin.focus();
+    return;
+  }
+  const parent = BrowserWindow.fromWebContents(event.sender);
+  settingsWin = new BrowserWindow({
+    parent,
+    modal: true,
+    width: 460,
+    height: 172,
+    useContentSize: true,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'electron_preload.js'),
+    },
+  });
+  settingsWin.once('ready-to-show', () => settingsWin.show());
+  settingsWin.on('closed', () => { settingsWin = null; });
+  // served by the same eel server as the page that opened it
+  settingsWin.loadURL(new URL('settings.html', event.sender.getURL()).href);
+});
+
 // remove the default file/edit/view menu bar
 Menu.setApplicationMenu(null);
 
