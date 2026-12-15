@@ -5,10 +5,13 @@ import os
 import re
 import shutil
 import string
+import subprocess
 import sys
 from pathlib import Path
 
 IS_WINDOWS = sys.platform == 'win32'
+# running from a pyinstaller build rather than from source
+IS_FROZEN = getattr(sys, 'frozen', False)
 
 # windows constants
 DRIVE_CDROM = 5
@@ -42,6 +45,36 @@ def config_dir() -> Path:
     return Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / APP_NAME
 
 # endregion: config -----------------------------------------------------------
+
+
+# region: frozen build --------------------------------------------------------
+
+def app_dir() -> Path:
+    # folder holding web/, presets/ and the electron shell: the build's bundle dir, or the source dir
+    if IS_FROZEN: return Path(sys._MEIPASS)  # pyrefly: ignore[missing-attribute]
+    return Path(__file__).resolve().parent
+
+
+def redirect_output_to_log():
+    # a windowed build has no console, so send stdout and stderr to a log file instead
+    if sys.stdout is not None and sys.stderr is not None: return
+    log_path = config_dir() / 'discman.log'
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    log = open(log_path, 'w', encoding='utf-8', buffering=1)  # line buffered, kept open for the app's life
+    sys.stdout = sys.stderr = log
+
+
+def hide_child_consoles():
+    # without a console of our own, every console child (makemkvcon, HandBrakeCLI) opens a new window
+    if not (IS_WINDOWS and IS_FROZEN): return
+    original_init = subprocess.Popen.__init__
+
+    def init(self, *args, creationflags: int = 0, **kwargs):
+        original_init(self, *args, creationflags=creationflags | subprocess.CREATE_NO_WINDOW, **kwargs)
+
+    subprocess.Popen.__init__ = init
+
+# endregion: frozen build -----------------------------------------------------
 
 
 # region: filenames -----------------------------------------------------------
@@ -195,6 +228,8 @@ def find_handbrakecli() -> str | None:
 
 def find_electron() -> str | None:
     # electron executable, or None to let eel search for it
+    if IS_FROZEN and (bundled := app_dir() / 'electron' / ('electron.exe' if IS_WINDOWS else 'electron')).is_file():
+        return str(bundled)
     if not IS_WINDOWS: return None
     launcher = shutil.which('electron')
     if launcher is None: return None

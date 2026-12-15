@@ -434,11 +434,18 @@ class DiscMan:
 
 # region: eel functions -------------------------------------------------------
 
+# windowed builds have no console: log to a file and keep child processes from opening consoles
+platform_support.redirect_output_to_log()
+platform_support.hide_child_consoles()
+
+# eel launches electron as 'electron . <url>', so the working dir must be the folder holding package.json
+os.chdir(platform_support.app_dir())
+
 # persistent user settings
 user_settings = Settings(default_settings_path())
 
 platform_support.register_makemkvcon()
-jack = DiscMan(platform_support.default_device(), user_settings, './presets')
+jack = DiscMan(platform_support.default_device(), user_settings, str(platform_support.app_dir() / 'presets'))
 
 # expose disc manager api
 eel.expose(jack.get_job_state)

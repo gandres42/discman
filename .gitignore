@@ -6,3 +6,10 @@
 video
 # python bytecode
 __pycache__/
+
+# pyinstaller output
+build/
+dist/
+
+# workspace
+.vscode

@@ -6,6 +6,7 @@ platforms = ['linux-64', 'win-64']
 version = "0.1.0"
 
 [tasks]
+start = "python main.py"
 
 [dependencies]
 python = ">=3.15.2,<3.16"
@@ -18,3 +19,16 @@ makemkv = ">=0.3.1, <0.4"
 rich = ">=15.0.0, <16"
 tqdm-stubs = ">=0.2.1, <0.3"
 eel = ">=0.18.2, <0.19"
+
+# packaging tools, kept out of the default environment
+[feature.build.pypi-dependencies]
+pyinstaller = ">=6.22, <7"
+
+[feature.build.tasks]
+# portable build: dist/DiscMan/ and a zip of it
+build = "pyinstaller packaging/discman.spec --noconfirm --clean --distpath dist --workpath build"
+
+[environments]
+# same solve group keeps the build env's packages identical to the default env's
+default = { solve-group = "default" }
+build = { features = ["build"], solve-group = "default" }
