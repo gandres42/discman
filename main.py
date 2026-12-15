@@ -16,6 +16,7 @@ from handbrake.canceller import Canceller
 from makemkv import MakeMKV, MakeMKVError
 
 import platform_support
+from activation import ActivationError, MakeMKVActivation
 from settings import Settings, default_path as default_settings_path
 
 # disc states
@@ -25,6 +26,9 @@ class DiscState(Enum):
     DISC_READY = 2
     INVALID_DISC = 3
     CHECKING_DISC = 4
+    CHECKING_ACTIVATION = 5
+    ACTIVATING = 6
+    ACTIVATION_FAILED = 7
 
 # rip title job
 class RipTitle(NamedTuple):
@@ -41,6 +45,10 @@ class DiscMan:
     EJECT_CHECK_INTERVAL = 1.0
     # seconds between disc and queue checks while waiting
     POLL_INTERVAL = 0.5
+    # seconds before retrying a failed activation
+    ACTIVATION_RETRY_INTERVAL = 30.0
+    # seconds the activating status stays up, saving the key alone is too quick to see
+    ACTIVATING_MIN_DISPLAY = 1.0
 
     def __init__(self, device: str, settings: Settings, preset_dir: str):
         self.settings = settings
@@ -52,7 +60,7 @@ class DiscMan:
         self.preset_dir = preset_dir
 
         # inserted disc state
-        self.disc_state = DiscState.CHECKING_DISC
+        self.disc_state = DiscState.CHECKING_ACTIVATION
         self.disc_titles = None
         self.disc_name: str | None = None
 
@@ -80,6 +88,10 @@ class DiscMan:
 
         # time of the last disc eject check during a running job
         self.last_eject_check = 0.0
+
+        # makemkv activation, and the beta key waiting to be installed
+        self.activation = MakeMKVActivation()
+        self.pending_key: str | None = None
 
         # disc management thread
         self.manager_thread = Thread(target=self.__manager_loop, daemon=True)
@@ -258,6 +270,29 @@ class DiscMan:
 
             try:
                 match self.disc_state:
+                    case DiscState.CHECKING_ACTIVATION:
+                        # make sure makemkv has a valid key before anything runs it
+                        try:
+                            self.pending_key = self.activation.key_to_install()
+                            self.disc_state = DiscState.ACTIVATING if self.pending_key else DiscState.CHECKING_DISC
+                        except ActivationError:
+                            traceback.print_exc()
+                            self.disc_state = DiscState.ACTIVATION_FAILED
+                    case DiscState.ACTIVATING:
+                        # install the current beta key
+                        try:
+                            assert self.pending_key is not None
+                            self.activation.activate(self.pending_key)
+                            self.pending_key = None
+                            self.stop_event.wait(self.ACTIVATING_MIN_DISPLAY)
+                            self.disc_state = DiscState.CHECKING_DISC
+                        except ActivationError:
+                            traceback.print_exc()
+                            self.disc_state = DiscState.ACTIVATION_FAILED
+                    case DiscState.ACTIVATION_FAILED:
+                        # wait, then check again
+                        self.stop_event.wait(self.ACTIVATION_RETRY_INTERVAL)
+                        self.disc_state = DiscState.CHECKING_ACTIVATION
                     case DiscState.CHECKING_DISC:
                         # initial check for whether a disc is present
                         self.disc_state = DiscState.SCANNING_DISC if self.__disc_present_check() else DiscState.NO_DISC

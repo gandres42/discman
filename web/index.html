@@ -24,7 +24,7 @@
 </head>
 <body class="centered">
     <div id="status-slot">
-        <p id="status">Checking for disc...</p>
+        <p id="status">Checking activation...</p>
         <button id="start-btn" hidden>Start</button>
     </div>
     <img id="drive-anim" src="frames/0102_01.png" alt="">
@@ -34,6 +34,9 @@
 
         // status text shown for each disc state
         const STATUS_TEXT = {
+            CHECKING_ACTIVATION: 'Checking activation...',
+            ACTIVATING: 'Activating...',
+            ACTIVATION_FAILED: 'Could not activate MakeMKV, retrying...',
             CHECKING_DISC: 'Checking for disc...',
             NO_DISC: 'Waiting for disc to be inserted...',
             INVALID_DISC: 'Unsupported disc, please eject and insert a DVD or Blu-ray',

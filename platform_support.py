@@ -113,6 +113,63 @@ def _disc_present_windows(device: str) -> bool:
 # endregion: optical drive ----------------------------------------------------
 
 
+# region: makemkv registration -----------------------------------------------
+
+# where makemkv stores its registration key: the registry on windows, a settings file elsewhere
+MAKEMKV_REG_KEY = r'Software\MakeMKV'
+MAKEMKV_SETTINGS_FILE = Path.home() / '.MakeMKV' / 'settings.conf'
+MAKEMKV_KEY_NAME = 'app_Key'
+_settings_key_line = re.compile(rf'^[ \t]*{MAKEMKV_KEY_NAME}[ \t]*=[ \t]*"([^"]*)"[ \t]*$', re.MULTILINE)
+
+
+def read_makemkv_key() -> str | None:
+    # registration key makemkv is using, None if none is stored
+    if IS_WINDOWS:
+        import winreg
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, MAKEMKV_REG_KEY) as reg:
+                value, _ = winreg.QueryValueEx(reg, MAKEMKV_KEY_NAME)
+        except OSError:
+            return None
+        return (value.strip() or None) if isinstance(value, str) else None
+
+    try:
+        text = MAKEMKV_SETTINGS_FILE.read_text(encoding='utf-8')
+    except OSError:
+        return None
+    match = _settings_key_line.search(text)
+    return (match.group(1).strip() or None) if match else None
+
+
+def write_makemkv_key(key: str):
+    # store a registration key where makemkv reads it, keeping its other settings
+    if IS_WINDOWS:
+        import winreg
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, MAKEMKV_REG_KEY) as reg:
+            winreg.SetValueEx(reg, MAKEMKV_KEY_NAME, 0, winreg.REG_SZ, key)
+        return
+
+    # settings.conf holds one 'name = "value"' per line, replace the key line or add one
+    try:
+        text = MAKEMKV_SETTINGS_FILE.read_text(encoding='utf-8')
+    except FileNotFoundError:
+        text = ''
+    line = f'{MAKEMKV_KEY_NAME} = "{key}"'
+    if _settings_key_line.search(text):
+        text = _settings_key_line.sub(lambda _: line, text, count=1)
+    else:
+        if text and not text.endswith('\n'): text += '\n'
+        text += line + '\n'
+
+    # write to a temp file then swap it in, so a crash never leaves a half written file
+    MAKEMKV_SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = MAKEMKV_SETTINGS_FILE.with_name(MAKEMKV_SETTINGS_FILE.name + '.tmp')
+    tmp.write_text(text, encoding='utf-8')
+    os.replace(tmp, MAKEMKV_SETTINGS_FILE)
+
+# endregion: makemkv registration --------------------------------------------
+
+
 # region: external tools ------------------------------------------------------
 
 def register_makemkvcon():
